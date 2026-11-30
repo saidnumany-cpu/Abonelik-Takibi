@@ -137,8 +137,8 @@ main:focus{outline:none}
 
 /* ---------- Abonelikler: yan panel ---------- */
 .listLayout{display:grid;grid-template-columns:320px minmax(0,1fr);gap:20px;align-items:start}
-.listSide{position:sticky;top:calc(var(--topbar-h) + 24px);display:grid;gap:16px;padding:16px;border-radius:var(--r-lg);background:var(--surface);border:1px solid var(--border);box-shadow:var(--shadow)}
-.listSide .toolbar{grid-template-columns:1fr}
+.listSide{grid-template-columns:minmax(0,1fr);position:sticky;top:calc(var(--topbar-h) + 24px);display:grid;gap:16px;padding:16px;border-radius:var(--r-lg);background:var(--surface);border:1px solid var(--border);box-shadow:var(--shadow)}
+.listSide .toolbar{grid-template-columns:minmax(0,1fr)}
 .listSide .selectWrap .input{width:100%}
 .listSide .chips{flex-wrap:wrap;overflow:visible;margin:0;padding:0}
 .listSide .search{background:var(--surface-2)}
@@ -377,7 +377,7 @@ input[type=number]::-webkit-inner-spin-button,input[type=number]::-webkit-outer-
 .calTitle h2 span{color:var(--text-3);font-weight:500}
 .calSummary{justify-self:end;display:grid;justify-items:end;gap:0}
 .calSummary strong{font-size:20px;font-weight:700;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
-.calSummary span{color:var(--text-2);font-size:13px}
+.calSummary>span{color:var(--text-2);font-size:13px}
 .calNav{display:flex;align-items:center;gap:6px}
 .calArrow,.calToday{min-height:44px;border-radius:var(--r-md);background:var(--surface-2);border:1px solid var(--border);color:var(--text);transition:background-color var(--t-base)}
 .calArrow:hover,.calToday:hover{background:var(--surface-3)}
@@ -548,6 +548,33 @@ input[type=date].input{padding-right:10px}
 .wOk{background:color-mix(in srgb,var(--success) 10%,var(--surface-2))}
 .wOk .wEyebrow{color:var(--success)}
 
+
+/* ---------- Renk dili: liste ve takvim ---------- */
+.spectrum.isCompact{grid-column:auto;padding-top:0;border-top:0;gap:8px}
+.spectrum.isCompact .specHead{font-size:13px}
+.spectrum.isCompact .specBar{height:14px;gap:2px}
+.spectrum.isCompact .specSeg{border-radius:4px;min-width:4px}
+.spectrum.isCompact .specSeg:first-child{border-top-left-radius:7px;border-bottom-left-radius:7px}
+.spectrum.isCompact .specSeg:last-child{border-top-right-radius:7px;border-bottom-right-radius:7px}
+.spectrum.isCompact .specLegend{font-size:13px;gap:4px 14px}
+.listSide>.spectrum{padding-bottom:2px}
+.chipDot{width:8px;height:8px;margin-right:8px;border-radius:50%;background:var(--cc);flex:0 0 auto}
+.chip{display:inline-flex;align-items:center}
+.chip.isOn .chipDot{box-shadow:0 0 0 2px var(--bg)}
+.row.rowTint:hover{background:color-mix(in srgb,var(--c) 10%,var(--surface-2))}
+.row.rowTint:active{background:color-mix(in srgb,var(--c) 16%,var(--surface-3))}
+.row.rowTint .logo{transition:box-shadow var(--t-base) var(--ease)}
+.row.rowTint:hover .logo{box-shadow:inset 0 0 0 1px rgba(255,255,255,.08),0 6px 18px -6px var(--c)}
+.calendarCard{position:relative;isolation:isolate;overflow:hidden}
+.calendarCard::before{content:"";position:absolute;inset:0 0 auto 0;height:340px;z-index:-1;pointer-events:none;opacity:.5;
+  background:radial-gradient(50% 100% at 0% 0%,color-mix(in srgb,var(--g1) 30%,transparent),transparent 70%),
+             radial-gradient(40% 90% at 60% 0%,color-mix(in srgb,var(--g2) 18%,transparent),transparent 70%),
+             radial-gradient(35% 80% at 100% 0%,color-mix(in srgb,var(--g3) 16%,transparent),transparent 70%)}
+.calSpectrum{margin:-4px 0 20px}
+.calDetail[style]{background:color-mix(in srgb,var(--dc) 9%,var(--surface-2));border-color:color-mix(in srgb,var(--dc) 28%,var(--border));transition:background-color var(--t-base),border-color var(--t-base)}
+.calCell.hasPay{background:color-mix(in srgb,var(--pay) 18%,var(--surface-2))}
+.calCell.hasPay:hover{border-color:color-mix(in srgb,var(--pay) 55%,transparent)}
+
 /* =========================================================
    Duyarlı düzen
    ========================================================= */
@@ -595,7 +622,7 @@ input[type=date].input{padding-right:10px}
   .stat{padding:12px 14px}
   .stat dd{font-size:17px}
   .pageTitle{font-size:24px}
-  .toolbar,.listSide .toolbar{grid-template-columns:1fr}
+  .toolbar,.listSide .toolbar{grid-template-columns:minmax(0,1fr)}
   .selectWrap .input,.listSide .selectWrap .input{width:100%}
   .chips,.listSide .chips{margin:0 -16px;padding:2px 16px}
   .row{gap:12px;padding:10px}
@@ -645,6 +672,7 @@ input[type=date].input{padding-right:10px}
   .calDots{display:flex;gap:3px;justify-content:center;flex-wrap:wrap}
   .calDots i{width:6px;height:6px;border-radius:99px}
   .calDetail{padding:16px}
+  .calSpectrum{margin:0 0 14px}
   .calDetailHead h3{font-size:22px}
 }
 
