@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { ChevronLeft, ChevronRight, CalendarDays, Edit3, Gift, Users } from "lucide-react";
 import { paymentDaysInMonth, chargeTry, parseDate, shareCount } from "./billing.js";
+import { Spectrum, CountUp } from "./Spectrum.jsx";
 
 const MONTHS = ["Ocak","Şubat","Mart","Nisan","Mayıs","Haziran","Temmuz","Ağustos","Eylül","Ekim","Kasım","Aralık"];
 const WEEKDAYS = ["Pzt","Sal","Çar","Per","Cum","Cmt","Paz"];
@@ -37,6 +38,13 @@ export default function Calendar({ subs, Logo, toTry, onEdit }) {
     [byDay, toTry]
   );
   const paymentCount = Object.values(byDay).flat().length;
+  // Ayın dağılımı: abonelik başına bu ay ödenen toplam
+  const monthSpectrum = useMemo(() => {
+    const map = new Map();
+    Object.values(byDay).flat().forEach((s) => { const x = map.get(s.id) || { s, v: 0 }; x.v += amount(s); map.set(s.id, x); });
+    return [...map.values()].sort((a, b) => b.v - a.v);
+  }, [byDay, toTry]);
+  const glow = monthSpectrum.slice(0, 3).map((x) => x.s.color || "#2563eb");
 
   // Bu aydaki en yakın (bugün veya sonrası) ödeme günü
   const nextDay = useMemo(() => {
@@ -68,14 +76,15 @@ export default function Calendar({ subs, Logo, toTry, onEdit }) {
   const selectedTotal = selectedList.reduce((sum, s) => sum + amount(s), 0);
 
   return (
-    <section className="calendarCard card" aria-label="Ödeme takvimi">
+    <section className="calendarCard card" aria-label="Ödeme takvimi"
+      style={{ "--g1": glow[0] || "#2563eb", "--g2": glow[1] || glow[0] || "#7c3aed", "--g3": glow[2] || glow[0] || "#db2777" }}>
       <header className="calHeader">
         <div className="calTitle">
           <CalendarDays size={20} aria-hidden="true" />
           <h2>{MONTHS[view.month]} <span>{view.year}</span></h2>
         </div>
         <div className="calSummary">
-          <strong>{wholeTl(monthTotal)}</strong>
+          <strong className="num" aria-label={wholeTl(monthTotal)}><CountUp value={monthTotal} whole /></strong>
           <span>{paymentCount ? `bu ay ${paymentCount} ödeme` : "bu ay ödeme yok"}</span>
         </div>
         <div className="calNav">
@@ -84,6 +93,8 @@ export default function Calendar({ subs, Logo, toTry, onEdit }) {
           <button className="calArrow" onClick={() => goMonth(1)} aria-label="Sonraki ay"><ChevronRight size={20} aria-hidden="true" /></button>
         </div>
       </header>
+
+      {monthSpectrum.length > 0 && <div className="calSpectrum"><Spectrum key={`${view.year}-${view.month}`} compact items={monthSpectrum} total={monthTotal} onPick={onEdit} title={`${MONTHS[view.month]} dağılımı`} legendCount={4} /></div>}
 
       <div className="calBody">
         <div className="calMonth">
@@ -128,7 +139,7 @@ export default function Calendar({ subs, Logo, toTry, onEdit }) {
           </div>
         </div>
 
-        <aside className="calDetail" aria-live="polite">
+        <aside className="calDetail" aria-live="polite" style={selectedList.length ? { "--dc": selectedList[0].color || "#64748b" } : undefined}>
           {selectedDate ? (
             <>
               <div className="calDetailHead">

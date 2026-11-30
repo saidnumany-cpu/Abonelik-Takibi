@@ -1,14 +1,13 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { motion, AnimatePresence, MotionConfig, animate, useReducedMotion } from "framer-motion";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { motion, AnimatePresence, MotionConfig } from "framer-motion";
+import { CountUp, Spectrum } from "./Spectrum.jsx";
 import {
   Plus, Search, Bell, Download, LayoutGrid, List, CalendarDays, LogIn, LogOut,
   Cloud, CloudOff, Upload, Check, User, ChevronRight, MoreHorizontal, X, RefreshCw, Inbox, CreditCard,
   Gift, PiggyBank, TrendingUp, Target, Sparkles, Users, Archive, Coins, PauseCircle, Clock3, Repeat, Layers
 } from "lucide-react";
-import { auth, db, googleProvider, firebaseReady } from "./firebase";
-import Calendar from "./Calendar.jsx";
+import { firebaseReady } from "./config.js";
 import SubscriptionSheet from "./SubscriptionSheet.jsx";
-import YearSummary from "./YearSummary.jsx";
 import {
   nextPaymentDate, daysUntil as daysUntilSub, cycleLabel, isActive, statusOf, inTrial, trialDaysLeft,
   monthlyCost as monthlyCostOf, monthlyCostAfterTrial, chargeTry, shareCount, paymentDaysInMonth,
@@ -19,11 +18,18 @@ import { Logo, Sheet, detectPlatform } from "./ui.jsx";
 const loadNotifications = () => import("./notifications");
 const enableNotifications = (...args) => loadNotifications().then(m => m.enableNotifications(...args));
 const startForegroundNotifications = () => loadNotifications().then(m => m.startForegroundNotifications());
-import { signInWithPopup, signOut, onAuthStateChanged } from "firebase/auth";
-import { collection, doc, onSnapshot, setDoc, deleteDoc, serverTimestamp } from "firebase/firestore";
+// Ağır parçalar gerektiğinde yüklenir: takvim, yıllık özet ve Firebase
+const Calendar = lazy(() => import("./Calendar.jsx"));
+const YearSummary = lazy(() => import("./YearSummary.jsx"));
+const cloudPromise = firebaseReady ? import("./cloud.js") : null;
+const getCloud = () => cloudPromise || Promise.resolve(null);
 
 const LOCAL_KEY = "abonelik-takip-local";
 const BUDGET_KEY = "abonelik-budget";
+// Girişli kullanıcının son bulut verisi: Firebase yüklenene kadar ekranı anında doldurur
+const CLOUD_CACHE = "abonelik-cloud-cache";
+function readCloudCache(){ try { const c = JSON.parse(localStorage.getItem(CLOUD_CACHE) || "null"); return c && c.user?.uid && Array.isArray(c.subs) ? c : null; } catch { return null; } }
+const cache0 = firebaseReady ? readCloudCache() : null;
 function readLocalSubs(){ try { const arr = JSON.parse(localStorage.getItem(LOCAL_KEY) || "null"); return Array.isArray(arr) ? arr : []; } catch { return []; } }
 
 function money(v){ return v.toLocaleString("tr-TR",{minimumFractionDigits:2,maximumFractionDigits:2})+" ₺"; }
@@ -45,15 +51,17 @@ function DuePill({ days }){
 }
 
 export default function App(){
-  const [user,setUser]=useState(null);
-  const [subs,setSubs]=useState(readLocalSubs);
+  const [user,setUser]=useState(cache0?.user || null);
+  const [subs,setSubs]=useState(() => cache0 ? cache0.subs : readLocalSubs());
+  const [fb,setFb]=useState(null);
   const [query,setQuery]=useState("");
   const [categoryFilter,setCategoryFilter]=useState("Tümü");
   const [cardFilter,setCardFilter]=useState("Tümü");
-  const [syncState,setSyncState]=useState("local");
+  const [syncState,setSyncState]=useState(cache0 ? "syncing" : "local");
   const [sheet,setSheet]=useState({ open:false, editing:null });
   const [menuOpen,setMenuOpen]=useState(false);
   const [yearOpen,setYearOpen]=useState(false);
+  const yearMounted=useRef(false); if(yearOpen) yearMounted.current=true; // ilk açılıştan sonra kapanış animasyonu için takılı kalır
   const [budgetOpen,setBudgetOpen]=useState(false);
   const [view,setViewState]=useState(viewFromHash);
   const [toast,setToast]=useState("");
@@ -80,7 +88,15 @@ export default function App(){
     history.replaceState(null, "", location.pathname + location.hash);
   }, []);
 
-  useEffect(() => { if(!firebaseReady) return; return onAuthStateChanged(auth, current => setUser(current)); }, []);
+  useEffect(() => { getCloud().then(c => c && setFb(c)).catch(() => setSyncState(s => s === "syncing" ? "error" : s)); }, []);
+  useEffect(() => {
+    if(!fb) return;
+    return fb.onAuthStateChanged(fb.auth, current => {
+      if(current){ setUser(current); return; }
+      setUser(null);
+      if(localStorage.getItem(CLOUD_CACHE)){ localStorage.removeItem(CLOUD_CACHE); setSubs(readLocalSubs()); }
+    });
+  }, [fb]);
   useEffect(() => { startForegroundNotifications(); }, []);
   useEffect(() => {
     if(!user || !("Notification" in window) || Notification.permission !== "granted") return;
@@ -89,35 +105,40 @@ export default function App(){
     enableNotifications(user, { silent:true });
   }, [user]);
 
-  useEffect(() => { if(!user || !db) localStorage.setItem(LOCAL_KEY, JSON.stringify(subs)); }, [subs,user]);
+  useEffect(() => { if(!user) localStorage.setItem(LOCAL_KEY, JSON.stringify(subs)); }, [subs,user]);
   useEffect(() => {
-    if(!user || !db) return;
+    if(!user || !fb) return;
     setSyncState("syncing");
-    const ref = collection(db, "users", user.uid, "subscriptions");
-    return onSnapshot(ref, snap => { setSubs(snap.docs.map(d => ({ id:d.id, ...d.data() }))); setSyncState("cloud"); }, () => setSyncState("error"));
-  }, [user]);
+    const ref = fb.collection(fb.db, "users", user.uid, "subscriptions");
+    const { uid, displayName, email, photoURL } = user;
+    return fb.onSnapshot(ref, snap => {
+      const list = snap.docs.map(d => ({ id:d.id, ...d.data() }));
+      setSubs(list); setSyncState("cloud");
+      try { localStorage.setItem(CLOUD_CACHE, JSON.stringify({ user:{ uid, displayName, email, photoURL }, subs:list })); } catch {}
+    }, () => setSyncState("error"));
+  }, [user?.uid, fb]);
   useEffect(() => { if(!user) setSyncState("local"); }, [user]);
   // Bütçe: girişliyken hesapla birlikte eşitlenir
   useEffect(() => {
-    if(!user || !db) return;
-    return onSnapshot(doc(db, "users", user.uid), snap => { const b = Number(snap.data()?.monthlyBudget); if(b >= 0) setBudget(b || 0); }, () => {});
-  }, [user]);
+    if(!user || !fb) return;
+    return fb.onSnapshot(fb.doc(fb.db, "users", user.uid), snap => { const b = Number(snap.data()?.monthlyBudget); if(b >= 0) setBudget(b || 0); }, () => {});
+  }, [user?.uid, fb]);
 
   function showToast(message){ clearTimeout(toastTimer.current); setToast(message); toastTimer.current=setTimeout(() => setToast(""), 2600); }
-  async function googleLogin(){ if(firebaseReady) await signInWithPopup(auth, googleProvider).catch(()=>{}); }
-  async function logout(){ setMenuOpen(false); await signOut(auth); }
+  async function googleLogin(){ const c = fb || await getCloud(); if(c) await c.signInWithPopup(c.auth, c.googleProvider).catch(()=>{}); }
+  async function logout(){ setMenuOpen(false); const c = fb || await getCloud(); if(c) await c.signOut(c.auth); }
 
   async function saveBudget(value){
     const v = Math.max(0, Number(value) || 0);
     setBudget(v);
     localStorage.setItem(BUDGET_KEY, String(v));
-    if(user && db) await setDoc(doc(db, "users", user.uid), { monthlyBudget: v }, { merge:true }).catch(()=>{});
+    if(user){ const c = await getCloud(); if(c) await c.setDoc(c.doc(c.db, "users", user.uid), { monthlyBudget: v }, { merge:true }).catch(()=>{}); }
     setBudgetOpen(false);
     showToast(v ? "Bütçe kaydedildi" : "Bütçe kaldırıldı");
   }
 
   async function persistSub(sub){
-    if(user && db) await setDoc(doc(db,"users",user.uid,"subscriptions",sub.id), {...sub, updatedAt: serverTimestamp()});
+    if(user){ const c = await getCloud(); await c.setDoc(c.doc(c.db,"users",user.uid,"subscriptions",sub.id), {...sub, updatedAt: c.serverTimestamp()}); }
     else setSubs(current => current.some(item => item.id === sub.id) ? current.map(item => item.id === sub.id ? sub : item) : [...current, sub]);
   }
 
@@ -162,7 +183,7 @@ export default function App(){
     );
   }
   async function removeSub(sub){
-    if(user && db) await deleteDoc(doc(db,"users",user.uid,"subscriptions",sub.id)); else setSubs(current=>current.filter(s=>s.id!==sub.id));
+    if(user){ const c = await getCloud(); await c.deleteDoc(c.doc(c.db,"users",user.uid,"subscriptions",sub.id)); } else setSubs(current=>current.filter(s=>s.id!==sub.id));
     setSheet({ open:false, editing:null });
     showToast(`${sub.name} silindi`);
   }
@@ -181,8 +202,9 @@ export default function App(){
     return readLocalSubs().filter(l=>l && l.id && l.name && !cloudIds.has(l.id));
   },[user,subs,syncState]);
   async function migrateLocal(){
-    if(!user || !db || !pendingLocal.length) return;
-    await Promise.all(pendingLocal.map(sub=>setDoc(doc(db,"users",user.uid,"subscriptions",sub.id), {...sub, updatedAt:serverTimestamp()})));
+    if(!user || !pendingLocal.length) return;
+    const c = await getCloud(); if(!c) return;
+    await Promise.all(pendingLocal.map(sub=>c.setDoc(c.doc(c.db,"users",user.uid,"subscriptions",sub.id), {...sub, updatedAt:c.serverTimestamp()})));
     showToast(`${pendingLocal.length} kayıt buluta aktarıldı`);
   }
 
@@ -224,6 +246,7 @@ export default function App(){
   const thisMonthTotal=flow.total;
   const cardTotals=useMemo(()=>{ const map={}; active.forEach(s=>{ const k=s.card||"Belirtilmedi"; (map[k] ||= { total:0, count:0 }); map[k].total+=monthlyCost(s); map[k].count++; }); return Object.entries(map).sort((a,b)=>b[1].total-a[1].total); },[active,toTry]);
   const filteredMonthly=useMemo(()=>filtered.reduce((t,s)=>t+monthlyCost(s),0),[filtered,toTry]);
+  const filteredSpectrum=useMemo(()=>filtered.map(s=>({ s, v:monthlyCost(s) })).filter(x=>x.v>0).sort((a,b)=>b.v-a.v),[filtered,toTry]);
 
   // İçgörüler
   const trials=useMemo(()=>active.filter(s=>inTrial(s)).sort((a,b)=>trialDaysLeft(a)-trialDaysLeft(b)),[active]);
@@ -249,7 +272,8 @@ export default function App(){
         const parsed=JSON.parse(reader.result);
         if(!Array.isArray(parsed)){ showToast("Yedek okunamadı"); return; }
         const arr=parsed.filter(s=>s && s.name).map(s=>({...s, id:s.id||crypto.randomUUID()}));
-        if(user&&db) await Promise.all(arr.map(s=>setDoc(doc(db,"users",user.uid,"subscriptions",s.id), s)));
+        const c = user ? await getCloud() : null;
+        if(c) await Promise.all(arr.map(s=>c.setDoc(c.doc(c.db,"users",user.uid,"subscriptions",s.id), s)));
         else setSubs(arr);
         setMenuOpen(false); showToast(`${arr.length} kayıt içe aktarıldı`);
       }catch{ showToast("Yedek okunamadı"); }
@@ -457,10 +481,12 @@ export default function App(){
           )}
           <div className="chips" role="group" aria-label="Kategori filtresi">
             {["Tümü",...categories].map(c => (
-              <button key={c} className={categoryFilter===c ? "chip isOn" : "chip"} aria-pressed={categoryFilter===c} onClick={()=>setCategoryFilter(c)}>{c}</button>
+              <button key={c} className={categoryFilter===c ? "chip isOn" : "chip"} aria-pressed={categoryFilter===c} onClick={()=>setCategoryFilter(c)}
+                style={catColor[c] ? {"--cc":catColor[c]} : undefined}>{catColor[c] && <i className="chipDot" aria-hidden="true"/>}{c}</button>
             ))}
           </div>
         </div>
+          {filteredSpectrum.length>0 && <Spectrum compact items={filteredSpectrum} total={filteredMonthly} onPick={openEdit} title={filtersActive ? "Filtredekilerin dağılımı" : "Aylık dağılım"} legendCount={3}/>}
           <dl className="sideSummary wideOnly">
             <div><dt>Gösterilen</dt><dd className="num">{filtered.length} / {active.length}</dd></div>
             <div><dt>Aylık tutar</dt><dd className="num">{money(filteredMonthly)}</dd></div>
@@ -478,7 +504,7 @@ export default function App(){
                 const days = daysOf(s);
                 return (
                   <motion.li key={s.id} layout="position" initial={{opacity:0}} animate={{opacity:1}} exit={{opacity:0, transition:{duration:.12}}}>
-                    <button className="row rowLg" onClick={()=>openEdit(s)} aria-label={`${s.name}, ${priceLabel(s)} ${cycleLabel(s.cycle)}${inTrial(s) ? ", deneme süresinde" : ""}, ${dayLabel(days)} sonra. Düzenle`}>
+                    <button className="row rowLg rowTint" style={{"--c":s.color||"#64748b"}} onClick={()=>openEdit(s)} aria-label={`${s.name}, ${priceLabel(s)} ${cycleLabel(s.cycle)}${inTrial(s) ? ", deneme süresinde" : ""}, ${dayLabel(days)} sonra. Düzenle`}>
                       <Logo sub={s}/>
                       <span className="rowMain">
                         <strong>{s.name}</strong>
@@ -571,7 +597,7 @@ export default function App(){
           <motion.div key={view} initial={{opacity:0, y:6}} animate={{opacity:1, y:0}} exit={{opacity:0, transition:{duration:.1}}} transition={{duration:.2, ease:"easeOut"}}>
             {view==="ozet" && overview}
             {view==="abonelikler" && list}
-            {view==="takvim" && <Calendar subs={subs} Logo={Logo} toTry={toTry} onEdit={openEdit}/>}
+            {view==="takvim" && <Suspense fallback={<div className="card calendarCard" style={{minHeight:480}} aria-busy="true"/>}><Calendar subs={subs} Logo={Logo} toTry={toTry} onEdit={openEdit}/></Suspense>}
           </motion.div>
         </AnimatePresence>
       </main>
@@ -591,7 +617,7 @@ export default function App(){
     <SubscriptionSheet open={sheet.open} editing={sheet.editing} onClose={()=>setSheet({open:false, editing:null})}
       onSave={saveSub} onDelete={removeSub} categories={categories} cards={cards.filter(c=>c!=="Belirtilmedi")}/>
 
-    <YearSummary open={yearOpen} onClose={()=>setYearOpen(false)} subs={subs} toTry={toTry} year={year}/>
+    {(yearOpen || yearMounted.current) && <Suspense fallback={null}><YearSummary open={yearOpen} onClose={()=>setYearOpen(false)} subs={subs} toTry={toTry} year={year}/></Suspense>}
     <BudgetSheet open={budgetOpen} onClose={()=>setBudgetOpen(false)} budget={budget} thisMonth={thisMonthTotal} monthlyAvg={monthlyTotal} onSave={saveBudget}/>
 
     <Sheet open={menuOpen} onClose={()=>setMenuOpen(false)} title={user ? (user.displayName || "Hesabın") : "Ayarlar"} labelledBy="menu-title"
@@ -665,51 +691,3 @@ function BudgetSheet({ open, onClose, budget, thisMonth, monthlyAvg, onSave }){
   );
 }
 
-/* Sayıyı açılışta ve değiştiğinde yumuşakça sayarak gösterir */
-function CountUp({ value }){
-  const reduce = useReducedMotion();
-  const [shown,setShown] = useState(reduce ? value : 0);
-  const from = useRef(reduce ? value : 0);
-  useEffect(() => {
-    if(reduce){ setShown(value); from.current = value; return; }
-    const controls = animate(from.current, value, { duration: from.current === 0 ? 1.1 : .5, ease:[.2,.8,.2,1], onUpdate: v => setShown(v) });
-    from.current = value;
-    return () => controls.stop();
-  }, [value, reduce]);
-  const p = moneyParts(shown);
-  return <><span aria-hidden="true">{p.int}</span><small aria-hidden="true">,{p.dec} ₺</small></>;
-}
-
-/* Harcama spektrumu: aylık toplamın abonelik abonelik dağılımı, her dilim kendi marka renginde */
-function Spectrum({ items, total, onPick }){
-  const [hover,setHover] = useState(null);
-  const legend = items.slice(0,5);
-  const rest = items.length - legend.length;
-  const focus = hover != null ? items[hover] : null;
-  return (
-    <div className="spectrum">
-      <div className="specHead">
-        <span>{focus ? <><b>{focus.s.name}</b> · {money(focus.v)} / ay</> : "Paranın gittiği yer"}</span>
-        <span className="num">{focus ? `%${Math.round(focus.v/total*100)}` : `${items.length} abonelik`}</span>
-      </div>
-      <div className="specBar" onMouseLeave={()=>setHover(null)}>
-        {items.map((x,i) => (
-          <motion.button key={x.s.id} className={hover===i ? "specSeg isOn" : hover!=null ? "specSeg isDim" : "specSeg"}
-            style={{ flexGrow:x.v, "--c":x.s.color||"#64748b" }}
-            initial={{ scaleY:0, opacity:0 }} animate={{ scaleY:1, opacity:1 }}
-            transition={{ delay:.15 + i*.05, duration:.45, ease:[.2,.8,.2,1] }}
-            onMouseEnter={()=>setHover(i)} onFocus={()=>setHover(i)} onBlur={()=>setHover(null)} onClick={()=>onPick(x.s)}
-            aria-label={`${x.s.name}: ayda ${money(x.v)}, toplamın yüzde ${Math.round(x.v/total*100)}'i. Düzenle`}/>
-        ))}
-      </div>
-      <ul className="specLegend">
-        {legend.map((x,i) => (
-          <li key={x.s.id} onMouseEnter={()=>setHover(i)} onMouseLeave={()=>setHover(null)}>
-            <i style={{ background:x.s.color||"#64748b" }}/><span>{x.s.name}</span><b className="num">%{Math.round(x.v/total*100)}</b>
-          </li>
-        ))}
-        {rest>0 && <li className="specMore">+{rest} diğer</li>}
-      </ul>
-    </div>
-  );
-}
