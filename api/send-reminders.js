@@ -36,39 +36,65 @@ function getTurkeyToday() {
   };
 }
 
-function daysUntilPayment(subscription, today) {
-  const paymentDay = Math.min(
-    Math.max(Number(subscription.paymentDay || 1), 1),
-    28
-  );
+/* ---------- Ödeme takvimi ----------
+   src/billing.js ile aynı kurallar (UTC gün hassasiyetinde):
+   haftalık / aylık / 3 aylık / 6 aylık / yıllık; 29-31 kısa aylarda ayın son günü;
+   deneme süresi bitmeden ödeme yok; duraklatılan ve iptal edilenler atlanır. */
+const STEP_MONTHS = { monthly: 1, quarterly: 3, semiannual: 6, yearly: 12 };
+const DAY_MS = 86400000;
 
+function parseIsoDay(str) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(str || "");
+  return m ? Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : null;
+}
+
+function paymentDaysInMonth(subscription, year, month0) {
   const cycle = subscription.cycle || "monthly";
-  const todayDate = Date.UTC(today.year, today.month - 1, today.day);
+  const dim = new Date(Date.UTC(year, month0 + 1, 0)).getUTCDate();
 
-  let paymentYear = today.year;
-  let paymentMonth = today.month;
-
-  if (cycle === "yearly") {
-    paymentMonth = Math.min(
-      Math.max(Number(subscription.paymentMonth || 1), 1),
-      12
-    );
+  if (cycle === "weekly") {
+    const weekday = Math.min(Math.max(Number(subscription.paymentWeekday || 1), 1), 7);
+    const days = [];
+    for (let d = 1; d <= dim; d++) {
+      const iso = ((new Date(Date.UTC(year, month0, d)).getUTCDay() + 6) % 7) + 1;
+      if (iso === weekday) days.push(d);
+    }
+    return days;
   }
 
-  let paymentDate = Date.UTC(paymentYear, paymentMonth - 1, paymentDay);
+  const day = Math.min(Math.min(Math.max(Number(subscription.paymentDay || 1), 1), 31), dim);
+  const step = STEP_MONTHS[cycle] || 1;
+  if (step === 1) return [day];
+  const anchor = Math.min(Math.max(Number(subscription.paymentMonth || 1), 1), 12) - 1;
+  return (((month0 - anchor) % step) + step) % step === 0 ? [day] : [];
+}
 
-  if (paymentDate < todayDate) {
-    if (cycle === "yearly") {
-      paymentDate = Date.UTC(paymentYear + 1, paymentMonth - 1, paymentDay);
-    } else {
-      const nextMonth = paymentMonth === 12 ? 1 : paymentMonth + 1;
-      const nextYear = paymentMonth === 12 ? paymentYear + 1 : paymentYear;
+function daysUntilPayment(subscription, today) {
+  const status = subscription.status || "active";
+  if (status !== "active") return null;
 
-      paymentDate = Date.UTC(nextYear, nextMonth - 1, paymentDay);
+  const todayDate = Date.UTC(today.year, today.month - 1, today.day);
+  const trialEnd = parseIsoDay(subscription.trialEnd);
+  const start = trialEnd && trialEnd > todayDate ? trialEnd : todayDate;
+  const startDate = new Date(start);
+
+  for (let i = 0; i <= 13; i++) {
+    const first = new Date(Date.UTC(startDate.getUTCFullYear(), startDate.getUTCMonth() + i, 1));
+    const y = first.getUTCFullYear();
+    const m0 = first.getUTCMonth();
+    for (const d of paymentDaysInMonth(subscription, y, m0)) {
+      const date = Date.UTC(y, m0, d);
+      if (date >= start) return Math.round((date - todayDate) / DAY_MS);
     }
   }
+  return null;
+}
 
-  return Math.ceil((paymentDate - todayDate) / 86400000);
+function daysUntilTrialEnd(subscription, today) {
+  if ((subscription.status || "active") !== "active") return null;
+  const trialEnd = parseIsoDay(subscription.trialEnd);
+  if (!trialEnd) return null;
+  return Math.round((trialEnd - Date.UTC(today.year, today.month - 1, today.day)) / DAY_MS);
 }
 
 function formatPrice(subscription) {
@@ -129,6 +155,14 @@ module.exports = async function handler(req, res) {
 
       subscriptionsSnapshot.forEach((subDoc) => {
         const subscription = subDoc.data();
+        const trialLeft = daysUntilTrialEnd(subscription, today);
+
+        // Deneme süresi bitiyorsa ödeme yerine "deneme bitiyor" hatırlatması
+        if (trialLeft === 0 || trialLeft === 1) {
+          dueSubscriptions.push({ ...subscription, daysLeft: trialLeft, trial: true });
+          return;
+        }
+
         const daysLeft = daysUntilPayment(subscription, today);
 
         if (daysLeft === 0 || daysLeft === 1) {
@@ -175,11 +209,19 @@ module.exports = async function handler(req, res) {
       let title = "Abonelik hatırlatması";
       let body = "";
 
-      if (dueSubscriptions.length === 1) {
+      const when = first.daysLeft === 0 ? "bugün" : "yarın";
+
+      if (dueSubscriptions.length === 1 && first.trial) {
+        title = `${first.name} denemesi ${when} bitiyor`;
+        body = `İptal etmezsen ${formatPrice(first)} ödenecek.`;
+      } else if (dueSubscriptions.length === 1) {
         title = first.daysLeft === 0 ? "Bugün ödeme var" : "Yarın ödeme var";
-        body = `${first.name} için ${formatPrice(first)} ödeme ${
-          first.daysLeft === 0 ? "bugün" : "yarın"
-        }.`;
+        body = `${first.name} için ${formatPrice(first)} ödeme ${when}.`;
+      } else if (dueSubscriptions.some((s) => s.trial)) {
+        title = "Yaklaşan ödemeler ve deneme süreleri";
+        body = dueSubscriptions
+          .map((s) => (s.trial ? `${s.name} denemesi bitiyor` : `${s.name} ${formatPrice(s)}`))
+          .join(" · ");
       } else {
         title = "Yaklaşan abonelik ödemeleri";
         body = `${dueSubscriptions.length} abonelik için bugün veya yarın ödeme var.`;

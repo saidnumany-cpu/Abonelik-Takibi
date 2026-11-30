@@ -11,7 +11,14 @@ export const platformMap = {
   chatgpt:{icon:"AI",color:"#10a37f",category:"Yapay Zeka"}, ps:{icon:"PS",color:"#006fcd",category:"Oyun"},
   prime:{icon:"P",color:"#00a8e1",category:"Alışveriş"}, amazon:{icon:"P",color:"#00a8e1",category:"Alışveriş"},
   hepsiburada:{icon:"hb",color:"#ff6000",category:"Alışveriş"}, google:{icon:"G",color:"#4285f4",category:"Bulut"},
-  apple:{icon:"A",color:"#f5f5f7",category:"Apple"}, figma:{icon:"F",color:"#a259ff",category:"Tasarım"}
+  apple:{icon:"A",color:"#f5f5f7",category:"Apple"}, figma:{icon:"F",color:"#a259ff",category:"Tasarım"},
+  claude:{icon:"C",color:"#d97757",category:"Yapay Zeka"}, gemini:{icon:"G",color:"#4f7cff",category:"Yapay Zeka"},
+  exxen:{icon:"E",color:"#ffcc00",category:"Film/Dizi"}, tabii:{icon:"t",color:"#00a3e0",category:"Film/Dizi"},
+  gain:{icon:"G",color:"#7b2cff",category:"Film/Dizi"}, hbo:{icon:"M",color:"#002be7",category:"Film/Dizi"},
+  xbox:{icon:"X",color:"#107c10",category:"Oyun"},
+  canva:{icon:"C",color:"#00c4cc",category:"Tasarım"}, duolingo:{icon:"D",color:"#58cc02",category:"Eğitim"},
+  notion:{icon:"N",color:"#f5f5f5",category:"Verimlilik"}, microsoft:{icon:"M",color:"#0078d4",category:"Verimlilik"},
+  linkedin:{icon:"in",color:"#0a66c2",category:"Kariyer"}, tidal:{icon:"T",color:"#111111",category:"Müzik"}
 };
 
 // En uzun eşleşen anahtar kazanır ("hepsiburada" içindeki "ps" PlayStation sanılmasın)

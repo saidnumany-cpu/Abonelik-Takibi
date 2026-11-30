@@ -1,26 +1,39 @@
 import { useEffect, useRef, useState } from "react";
-import { Check, Plus, Trash2, Loader2, AlertCircle } from "lucide-react";
+import { Check, Plus, Trash2, Loader2, AlertCircle, Users, Gift, History, TrendingUp, TrendingDown } from "lucide-react";
 import { Sheet, Segmented, Logo, detectPlatform } from "./ui.jsx";
+import { CYCLES, STATUS, WEEKDAYS_LONG, isoDate, parseDate, today, statusOf } from "./billing.js";
+import { TEMPLATES } from "./templates.js";
 
 const monthNames = ["Ocak","Şubat","Mart","Nisan","Mayıs","Haziran","Temmuz","Ağustos","Eylül","Ekim","Kasım","Aralık"];
 const SWATCHES = ["#2563eb","#7c3aed","#db2777","#e11d48","#ea580c","#ca8a04","#16a34a","#0891b2","#475569"];
-const DEFAULT_CATEGORIES = ["Film/Dizi","Müzik","Video","Bulut","Yapay Zeka","Tasarım","Oyun","Alışveriş","Dijital"];
+const DEFAULT_CATEGORIES = ["Film/Dizi","Müzik","Video","Bulut","Yapay Zeka","Tasarım","Oyun","Alışveriş","Eğitim","Verimlilik","Dijital"];
+const CUR_SIGN = { TRY:"₺", USD:"$", EUR:"€" };
+
+const isoWeekdayToday = () => (new Date().getDay()+6)%7+1;
 
 export const emptyForm = () => ({
   name:"", price:"", currency:"TRY", cycle:"monthly", paymentDay:"",
-  paymentMonth:new Date().getMonth() + 1, category:"Dijital", card:"", color:"#2563eb",
-  iconType:"auto", customIcon:""
+  paymentMonth:new Date().getMonth() + 1, paymentWeekday:isoWeekdayToday(),
+  category:"Dijital", card:"", color:"#2563eb", iconType:"auto", customIcon:"",
+  hasTrial:false, trialEnd:"", shares:"1", status:"active"
 });
 
 function validate(f){
   const e = {};
   if(!f.name.trim()) e.name = "Platform adını yaz.";
   if(f.price === "" || Number(f.price) <= 0) e.price = "0'dan büyük bir tutar gir.";
-  const d = Number(f.paymentDay);
-  if(!f.paymentDay || !Number.isInteger(d) || d < 1 || d > 28) e.paymentDay = "1 ile 28 arasında bir gün gir.";
+  if(f.cycle !== "weekly"){
+    const d = Number(f.paymentDay);
+    if(!f.paymentDay || !Number.isInteger(d) || d < 1 || d > 31) e.paymentDay = "1 ile 31 arasında bir gün gir.";
+  }
+  if(f.hasTrial && !parseDate(f.trialEnd)) e.trialEnd = "Denemenin bittiği günü seç.";
+  const sh = Number(f.shares);
+  if(!Number.isInteger(sh) || sh < 1 || sh > 50) e.shares = "1 ile 50 arasında bir kişi sayısı gir.";
   if(f.iconType === "image" && f.customIcon && !/^https?:\/\//i.test(f.customIcon.trim())) e.customIcon = "Adres http:// ya da https:// ile başlamalı.";
   return e;
 }
+
+const fmtPrice = (p, c) => `${Number(p).toLocaleString("tr-TR",{maximumFractionDigits:2})} ${CUR_SIGN[c] || c}`;
 
 export default function SubscriptionSheet({ open, editing, onClose, onSave, onDelete, categories, cards }){
   const [form,setForm] = useState(emptyForm);
@@ -33,7 +46,13 @@ export default function SubscriptionSheet({ open, editing, onClose, onSave, onDe
     if(!open) return;
     setErrors({}); setSaving(false); setConfirmDelete(false);
     setForm(editing
-      ? { ...emptyForm(), ...editing, price:String(editing.price), paymentDay:String(editing.paymentDay), paymentMonth:Number(editing.paymentMonth) || new Date().getMonth()+1, card: editing.card === "Belirtilmedi" ? "" : (editing.card || "") }
+      ? { ...emptyForm(), ...editing,
+          price:String(editing.price), paymentDay:String(editing.paymentDay || ""),
+          paymentMonth:Number(editing.paymentMonth) || new Date().getMonth()+1,
+          paymentWeekday:Number(editing.paymentWeekday) || isoWeekdayToday(),
+          card: editing.card === "Belirtilmedi" ? "" : (editing.card || ""),
+          hasTrial: Boolean(editing.trialEnd), trialEnd: editing.trialEnd || "",
+          shares: String(editing.shares || 1), status: statusOf(editing) }
       : emptyForm());
   }, [open, editing]);
 
@@ -42,6 +61,18 @@ export default function SubscriptionSheet({ open, editing, onClose, onSave, onDe
   function handleName(value){
     const p = detectPlatform(value);
     set(p ? { name:value, category:p.category, color:p.color } : { name:value });
+  }
+
+  function applyTemplate(t){
+    const p = detectPlatform(t.name);
+    set({ name:t.name, currency:t.currency, cycle:t.cycle, category:p?.category || "Dijital", color:p?.color || "#2563eb" });
+    setTimeout(() => formRef.current?.querySelector('[name="price"]')?.focus(), 30);
+  }
+
+  // Deneme bitiş tarihi seçilince ilk ödeme o gün olur
+  function handleTrialEnd(value){
+    const d = parseDate(value);
+    set(d ? { trialEnd:value, paymentDay:String(d.getDate()), paymentMonth:d.getMonth()+1, paymentWeekday:(d.getDay()+6)%7+1 } : { trialEnd:value });
   }
 
   async function submit(e){
@@ -69,9 +100,17 @@ export default function SubscriptionSheet({ open, editing, onClose, onSave, onDe
   const categoryOptions = [...new Set([...categories, ...DEFAULT_CATEGORIES])];
   const preview = { ...form, name: form.name || "?" };
 
+  const shares = Math.max(1, Number(form.shares) || 1);
+  const myShare = Number(form.price) > 0 && shares > 1 ? Number(form.price) / shares : null;
+  const priceChanged = editing && form.price !== "" && (Number(form.price) !== Number(editing.price) || form.currency !== (editing.currency || "TRY"));
+  const changePct = priceChanged && form.currency === (editing.currency || "TRY") && Number(editing.price) ? (Number(form.price) - Number(editing.price)) / Number(editing.price) * 100 : null;
+  const history = Array.isArray(editing?.priceHistory) ? editing.priceHistory : [];
+  const needsMonth = form.cycle === "yearly" || form.cycle === "quarterly" || form.cycle === "semiannual";
+  const showTemplates = !editing && !form.name.trim();
+
   const footer = confirmDelete ? (
     <div className="confirmRow" role="alert">
-      <p><strong>{editing?.name}</strong> silinsin mi? Bu işlem geri alınamaz.</p>
+      <p><strong>{editing?.name}</strong> silinsin mi? Bu işlem geri alınamaz. Sadece bıraktıysan <em>İptal edildi</em> olarak işaretlemek tasarruf hesabını korur.</p>
       <div className="btnRow">
         <button type="button" className="btn btnGhost" onClick={() => setConfirmDelete(false)} disabled={saving}>Vazgeç</button>
         <button type="button" className="btn btnDanger" onClick={doDelete} disabled={saving}>
@@ -104,6 +143,23 @@ export default function SubscriptionSheet({ open, editing, onClose, onSave, onDe
           </label>
         </div>
 
+        {showTemplates && (
+          <div className="field">
+            <span className="fieldLabel">Hızlı ekle</span>
+            <div className="templates" role="list">
+              {TEMPLATES.map(t => {
+                const p = detectPlatform(t.name);
+                return (
+                  <button key={t.name} type="button" role="listitem" className="tpl" onClick={()=>applyTemplate(t)}>
+                    <Logo sub={{ name:t.name, color:p?.color }} size="xs"/><span>{t.name}</span>
+                  </button>
+                );
+              })}
+            </div>
+            <p className="fieldHint">Tutar boş gelir; faturandaki fiyatı yaz.</p>
+          </div>
+        )}
+
         <div className="grid2">
           <label className="field">
             <span className="fieldLabel">Tutar</span>
@@ -114,18 +170,35 @@ export default function SubscriptionSheet({ open, editing, onClose, onSave, onDe
             options={[{value:"TRY",label:"₺"},{value:"USD",label:"$"},{value:"EUR",label:"€"}]}/>
         </div>
 
+        {priceChanged && (
+          <p className="notice" role="status">
+            {changePct > 0 ? <TrendingUp size={16} aria-hidden="true"/> : <TrendingDown size={16} aria-hidden="true"/>}
+            <span>Eski fiyat ({fmtPrice(editing.price, editing.currency || "TRY")}) fiyat geçmişine kaydedilecek
+              {changePct != null && <> · <strong className="num">{changePct > 0 ? "+" : ""}%{Math.round(changePct)}</strong></>}.</span>
+          </p>
+        )}
+
         <Segmented label="Periyot" name="cycle" value={form.cycle} onChange={v=>set({cycle:v})}
-          options={[{value:"monthly",label:"Aylık"},{value:"yearly",label:"Yıllık"}]}/>
+          options={Object.entries(CYCLES).map(([value,c]) => ({ value, label:c.short }))}/>
 
         <div className="grid2">
-          <label className="field">
-            <span className="fieldLabel">Ödeme günü</span>
-            <input name="paymentDay" className="input num" type="number" min="1" max="28" inputMode="numeric" placeholder="1–28" value={form.paymentDay} onChange={e=>set({paymentDay:e.target.value})} {...err("paymentDay")} aria-describedby={errors.paymentDay ? "paymentDay-err" : "paymentDay-hint"}/>
-            {errors.paymentDay ? <Msg k="paymentDay"/> : <p className="fieldHint" id="paymentDay-hint">Her ay aynı gün; en fazla 28.</p>}
-          </label>
-          {form.cycle === "yearly" && (
+          {form.cycle === "weekly" ? (
             <label className="field">
-              <span className="fieldLabel">Ödeme ayı</span>
+              <span className="fieldLabel">Ödeme günü</span>
+              <select name="paymentWeekday" className="input" value={form.paymentWeekday} onChange={e=>set({paymentWeekday:Number(e.target.value)})}>
+                {WEEKDAYS_LONG.map((w,i)=><option value={i+1} key={w}>Her {w}</option>)}
+              </select>
+            </label>
+          ) : (
+            <label className="field">
+              <span className="fieldLabel">Ödeme günü</span>
+              <input name="paymentDay" className="input num" type="number" min="1" max="31" inputMode="numeric" placeholder="1–31" value={form.paymentDay} onChange={e=>set({paymentDay:e.target.value})} {...err("paymentDay")} aria-describedby={errors.paymentDay ? "paymentDay-err" : "paymentDay-hint"}/>
+              {errors.paymentDay ? <Msg k="paymentDay"/> : <p className="fieldHint" id="paymentDay-hint">{Number(form.paymentDay) > 28 ? "Kısa aylarda ayın son günü sayılır." : "Ayın hangi günü çekiliyor?"}</p>}
+            </label>
+          )}
+          {needsMonth && (
+            <label className="field">
+              <span className="fieldLabel">{form.cycle === "yearly" ? "Ödeme ayı" : "İlk ödeme ayı"}</span>
               <select name="paymentMonth" className="input" value={form.paymentMonth} onChange={e=>set({paymentMonth:Number(e.target.value)})}>
                 {monthNames.map((m,i)=><option value={i+1} key={m}>{m}</option>)}
               </select>
@@ -145,6 +218,66 @@ export default function SubscriptionSheet({ open, editing, onClose, onSave, onDe
             <datalist id="card-list">{cards.map(c=><option key={c} value={c}/>)}</datalist>
           </label>
         </div>
+
+        <div className="optionCard">
+          <label className="toggleRow">
+            <span className="toggleIcon" aria-hidden="true"><Gift size={18}/></span>
+            <span className="toggleText"><strong>Ücretsiz deneme süresinde</strong><small>Bitmeden önce hatırlatırız</small></span>
+            <input type="checkbox" className="switch" checked={form.hasTrial} onChange={e=>set({ hasTrial:e.target.checked, trialEnd: e.target.checked ? form.trialEnd : "" })}/>
+          </label>
+          {form.hasTrial && (
+            <label className="field">
+              <span className="fieldLabel">Deneme bitiş tarihi</span>
+              <input name="trialEnd" className="input" type="date" min={isoDate(today())} value={form.trialEnd} onChange={e=>handleTrialEnd(e.target.value)} {...err("trialEnd")}/>
+              {errors.trialEnd ? <Msg k="trialEnd"/> : <p className="fieldHint">İlk ödeme bu gün alınır. Deneme bitene kadar toplamlara eklenmez.</p>}
+            </label>
+          )}
+        </div>
+
+        <div className="optionCard">
+          <div className="toggleRow">
+            <span className="toggleIcon" aria-hidden="true"><Users size={18}/></span>
+            <span className="toggleText"><strong>Paylaşılan abonelik</strong><small>{myShare ? <>Senin payın <b className="num">{fmtPrice(myShare, form.currency)}</b></> : "Aile ya da arkadaşlarla bölüşüyorsan"}</small></span>
+            <label className="stepper">
+              <span className="sr">Kaç kişi paylaşıyor</span>
+              <button type="button" className="iconBtn iconBtnSm" onClick={()=>set({shares:String(Math.max(1, shares-1))})} disabled={shares<=1} aria-label="Bir kişi azalt">−</button>
+              <input name="shares" className="num" type="number" min="1" max="50" inputMode="numeric" value={form.shares} onChange={e=>set({shares:e.target.value})} {...err("shares")}/>
+              <button type="button" className="iconBtn iconBtnSm" onClick={()=>set({shares:String(Math.min(50, shares+1))})} aria-label="Bir kişi ekle">+</button>
+            </label>
+          </div>
+          <Msg k="shares"/>
+        </div>
+
+        {editing && (
+          <Segmented label="Durum" name="status" value={form.status} onChange={v=>set({status:v})}
+            options={Object.entries(STATUS).map(([value,label]) => ({ value, label: value==="cancelled" ? "İptal" : value==="paused" ? "Duraklat" : label }))}/>
+        )}
+        {editing && form.status !== "active" && (
+          <p className="fieldHint statusHint">
+            {form.status === "cancelled"
+              ? "Toplamlardan, takvimden ve hatırlatmalardan çıkar; ne kadar tasarruf ettiğin Özet'te görünür."
+              : "Geçici olarak toplamlardan ve takvimden çıkar. İstediğin zaman Aktif'e alabilirsin."}
+          </p>
+        )}
+
+        {editing && history.length > 1 && (
+          <details className="moreOptions">
+            <summary><History size={16} aria-hidden="true"/> Fiyat geçmişi <span>{history.length} kayıt</span></summary>
+            <ol className="priceHistory">
+              {[...history].reverse().map((h,i,arr) => {
+                const prev = arr[i+1];
+                const pct = prev && prev.currency === h.currency && Number(prev.price) ? (h.price - prev.price) / prev.price * 100 : null;
+                return (
+                  <li key={`${h.date}-${i}`}>
+                    <span className="muted">{h.date ? parseDate(h.date).toLocaleDateString("tr-TR",{day:"numeric",month:"short",year:"numeric"}) : "İlk kayıt"}</span>
+                    <strong className="num">{fmtPrice(h.price, h.currency)}</strong>
+                    {pct != null && Math.round(pct) !== 0 && <span className={pct > 0 ? "pill pillDanger" : "pill pillOk"}>{pct > 0 ? "+" : ""}%{Math.round(pct)}</span>}
+                  </li>
+                );
+              })}
+            </ol>
+          </details>
+        )}
 
         <details className="moreOptions" open={form.iconType !== "auto" || undefined}>
           <summary>Görünüm <span>ikon ve renk</span></summary>

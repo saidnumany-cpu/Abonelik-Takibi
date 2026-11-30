@@ -1,12 +1,19 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { motion, AnimatePresence, MotionConfig } from "framer-motion";
 import {
   Plus, Search, Bell, Download, LayoutGrid, List, CalendarDays, LogIn, LogOut,
-  Cloud, CloudOff, Upload, Check, User, ChevronRight, MoreHorizontal, X, RefreshCw, Inbox, CreditCard
+  Cloud, CloudOff, Upload, Check, User, ChevronRight, MoreHorizontal, X, RefreshCw, Inbox, CreditCard,
+  Gift, PiggyBank, TrendingUp, Target, Sparkles, Users, Archive, Coins, PauseCircle
 } from "lucide-react";
 import { auth, db, googleProvider, firebaseReady } from "./firebase";
 import Calendar from "./Calendar.jsx";
 import SubscriptionSheet from "./SubscriptionSheet.jsx";
+import YearSummary from "./YearSummary.jsx";
+import {
+  nextPaymentDate, daysUntil as daysUntilSub, cycleLabel, isActive, statusOf, inTrial, trialDaysLeft,
+  monthlyCost as monthlyCostOf, monthlyCostAfterTrial, chargeTry, shareCount, paymentDaysInMonth,
+  withPriceHistory, lastPriceChange, savingsOf, isoDate, today, parseDate, readCachedRates, refreshRates
+} from "./billing.js";
 import { Logo, Sheet, detectPlatform } from "./ui.jsx";
 // Bildirim kodu (firebase/messaging) ayrı parçada; ilk açılışı hızlandırır
 const loadNotifications = () => import("./notifications");
@@ -15,32 +22,15 @@ const startForegroundNotifications = () => loadNotifications().then(m => m.start
 import { signInWithPopup, signOut, onAuthStateChanged } from "firebase/auth";
 import { collection, doc, onSnapshot, setDoc, deleteDoc, serverTimestamp } from "firebase/firestore";
 
-const rates = { TRY:1, USD:32.5, EUR:35 };
 const LOCAL_KEY = "abonelik-takip-local";
+const BUDGET_KEY = "abonelik-budget";
 function readLocalSubs(){ try { const arr = JSON.parse(localStorage.getItem(LOCAL_KEY) || "null"); return Array.isArray(arr) ? arr : []; } catch { return []; } }
 
-function toTry(price,currency){ return Number(price || 0) * (rates[currency || "TRY"] || 1); }
 function money(v){ return v.toLocaleString("tr-TR",{minimumFractionDigits:2,maximumFractionDigits:2})+" ₺"; }
 function moneyParts(v){ const [int,dec] = v.toLocaleString("tr-TR",{minimumFractionDigits:2,maximumFractionDigits:2}).split(","); return { int, dec }; }
 function priceLabel(s){ return s.currency==="TRY" ? money(Number(s.price)) : `${Number(s.price).toLocaleString("tr-TR",{maximumFractionDigits:2})} ${s.currency==="USD"?"$":"€"}`; }
-function nextPaymentDate(sub){
-  const now = new Date();
-  const day = Math.min(Math.max(Number(sub.paymentDay || 1),1),28);
-  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  if(sub.cycle === "yearly"){
-    const month = Math.min(Math.max(Number(sub.paymentMonth || 1),1),12) - 1;
-    let date = new Date(now.getFullYear(), month, day);
-    if(date < today) date = new Date(now.getFullYear()+1, month, day);
-    return date;
-  }
-  let date = new Date(now.getFullYear(), now.getMonth(), day);
-  if(date < today) date = new Date(now.getFullYear(), now.getMonth()+1, day);
-  return date;
-}
-function daysUntil(sub){ const today = new Date(); const clean = new Date(today.getFullYear(), today.getMonth(), today.getDate()); return Math.round((nextPaymentDate(sub)-clean)/86400000); }
-function shortDate(sub){ return nextPaymentDate(sub).toLocaleDateString("tr-TR",{day:"numeric",month:"long"}); }
+function shortDate(sub){ const d = nextPaymentDate(sub); return d ? d.toLocaleDateString("tr-TR",{day:"numeric",month:"long"}) : "—"; }
 function dayLabel(days){ return days === 0 ? "Bugün" : days === 1 ? "Yarın" : `${days} gün`; }
-function cycleLabel(cycle){ return cycle === "yearly" ? "yıllık" : "aylık"; }
 
 const VIEWS = [
   { id:"ozet", label:"Özet", Icon:LayoutGrid },
@@ -63,14 +53,32 @@ export default function App(){
   const [syncState,setSyncState]=useState("local");
   const [sheet,setSheet]=useState({ open:false, editing:null });
   const [menuOpen,setMenuOpen]=useState(false);
+  const [yearOpen,setYearOpen]=useState(false);
+  const [budgetOpen,setBudgetOpen]=useState(false);
   const [view,setViewState]=useState(viewFromHash);
   const [toast,setToast]=useState("");
+  const [rates,setRates]=useState(readCachedRates);
+  const [budget,setBudget]=useState(() => Number(localStorage.getItem(BUDGET_KEY)) || 0);
   const toastTimer=useRef(null);
   const importRef=useRef(null);
+
+  // Kurlar: önbellekteki değerle hemen aç, arka planda güncelle
+  useEffect(() => { refreshRates().then(setRates); }, []);
+  const toTry = useCallback((price,currency) => Number(price || 0) * (rates[currency || "TRY"] || 1), [rates]);
 
   // Sekmeler adres çubuğuna yazılır; tarayıcının geri tuşu beklendiği gibi çalışır
   useEffect(() => { const on = () => setViewState(viewFromHash()); window.addEventListener("hashchange", on); return () => window.removeEventListener("hashchange", on); }, []);
   function setView(id){ if(id === view) return; history.pushState(null, "", `#${id}`); setViewState(id); window.scrollTo({ top:0 }); }
+
+  // Ana ekran kısayolları: /?action=new veya /?action=year
+  useEffect(() => {
+    const params = new URLSearchParams(location.search);
+    const action = params.get("action");
+    if(!action) return;
+    if(action === "new") setSheet({ open:true, editing:null });
+    if(action === "year") setYearOpen(true);
+    history.replaceState(null, "", location.pathname + location.hash);
+  }, []);
 
   useEffect(() => { if(!firebaseReady) return; return onAuthStateChanged(auth, current => setUser(current)); }, []);
   useEffect(() => { startForegroundNotifications(); }, []);
@@ -89,10 +97,24 @@ export default function App(){
     return onSnapshot(ref, snap => { setSubs(snap.docs.map(d => ({ id:d.id, ...d.data() }))); setSyncState("cloud"); }, () => setSyncState("error"));
   }, [user]);
   useEffect(() => { if(!user) setSyncState("local"); }, [user]);
+  // Bütçe: girişliyken hesapla birlikte eşitlenir
+  useEffect(() => {
+    if(!user || !db) return;
+    return onSnapshot(doc(db, "users", user.uid), snap => { const b = Number(snap.data()?.monthlyBudget); if(b >= 0) setBudget(b || 0); }, () => {});
+  }, [user]);
 
   function showToast(message){ clearTimeout(toastTimer.current); setToast(message); toastTimer.current=setTimeout(() => setToast(""), 2600); }
   async function googleLogin(){ if(firebaseReady) await signInWithPopup(auth, googleProvider).catch(()=>{}); }
   async function logout(){ setMenuOpen(false); await signOut(auth); }
+
+  async function saveBudget(value){
+    const v = Math.max(0, Number(value) || 0);
+    setBudget(v);
+    localStorage.setItem(BUDGET_KEY, String(v));
+    if(user && db) await setDoc(doc(db, "users", user.uid), { monthlyBudget: v }, { merge:true }).catch(()=>{});
+    setBudgetOpen(false);
+    showToast(v ? "Bütçe kaydedildi" : "Bütçe kaldırıldı");
+  }
 
   async function persistSub(sub){
     if(user && db) await setDoc(doc(db,"users",user.uid,"subscriptions",sub.id), {...sub, updatedAt: serverTimestamp()});
@@ -101,24 +123,43 @@ export default function App(){
 
   async function saveSub(form){
     const p = detectPlatform(form.name);
-    const editingId = sheet.editing?.id;
+    const prev = sheet.editing;
+    const todayIso = isoDate(today());
+    const status = form.status || "active";
+    const prevStatus = prev ? statusOf(prev) : "active";
+    const { hasTrial, ...rest } = form;
     const sub = {
-      ...form,
-      id: editingId || crypto.randomUUID(),
+      ...rest,
+      id: prev?.id || crypto.randomUUID(),
       name: form.name.trim(),
       price: Number(form.price),
-      paymentDay: Number(form.paymentDay),
+      cycle: form.cycle || "monthly",
+      paymentDay: form.cycle === "weekly" ? Number(form.paymentDay || 1) : Number(form.paymentDay),
       paymentMonth: Number(form.paymentMonth || new Date().getMonth()+1),
+      paymentWeekday: Number(form.paymentWeekday || 1),
       category: form.category.trim() || p?.category || "Dijital",
       card: form.card.trim() || "Belirtilmedi",
       color: form.color || p?.color || "#2563eb",
       iconType: form.iconType || "auto",
-      customIcon: (form.customIcon || "").trim()
+      customIcon: (form.customIcon || "").trim(),
+      trialEnd: hasTrial ? form.trialEnd : "",
+      shares: Math.max(1, Math.round(Number(form.shares) || 1)),
+      status,
+      startDate: prev?.startDate || (prev ? "" : todayIso),
+      cancelledAt: status === "cancelled" ? (prevStatus === "cancelled" && prev?.cancelledAt ? prev.cancelledAt : todayIso) : "",
+      pausedAt: status === "paused" ? (prevStatus === "paused" && prev?.pausedAt ? prev.pausedAt : todayIso) : "",
     };
+    sub.priceHistory = withPriceHistory(sub, prev);
     delete sub.updatedAt;
     await persistSub(sub);
     setSheet({ open:false, editing:null });
-    showToast(editingId ? "Abonelik güncellendi" : "Abonelik eklendi");
+    const hike = prev && sub.priceHistory.length > (prev.priceHistory?.length || 1) ? lastPriceChange(sub) : null;
+    showToast(
+      !prev ? "Abonelik eklendi"
+      : status !== prevStatus ? (status === "cancelled" ? `${sub.name} iptal edildi olarak işaretlendi` : status === "paused" ? `${sub.name} duraklatıldı` : `${sub.name} yeniden aktif`)
+      : hike ? `Fiyat değişimi kaydedildi (${hike.pct > 0 ? "+" : ""}%${Math.round(hike.pct)})`
+      : "Abonelik güncellendi"
+    );
   }
   async function removeSub(sub){
     if(user && db) await deleteDoc(doc(db,"users",user.uid,"subscriptions",sub.id)); else setSubs(current=>current.filter(s=>s.id!==sub.id));
@@ -128,9 +169,11 @@ export default function App(){
   const openNew = () => setSheet({ open:true, editing:null });
   const openEdit = (sub) => setSheet({ open:true, editing:sub });
 
-  const daysMap=useMemo(()=>new Map(subs.map(s=>[s.id,daysUntil(s)])),[subs]);
-  const daysOf=s=>daysMap.get(s.id) ?? daysUntil(s);
-  const monthlyCost=s=>s.cycle==="yearly"?toTry(s.price,s.currency)/12:toTry(s.price,s.currency);
+  const active=useMemo(()=>subs.filter(isActive),[subs]);
+  const archived=useMemo(()=>subs.filter(s=>!isActive(s)),[subs]);
+  const daysMap=useMemo(()=>new Map(active.map(s=>[s.id,daysUntilSub(s)])),[active]);
+  const daysOf=s=>daysMap.get(s.id) ?? daysUntilSub(s);
+  const monthlyCost=s=>monthlyCostOf(s,toTry);
   // Girişten önce bu cihazda eklenmiş ve bulutta henüz olmayan kayıtlar
   const pendingLocal=useMemo(()=>{
     if(!user || syncState!=="cloud") return [];
@@ -145,43 +188,50 @@ export default function App(){
 
   const categories=useMemo(()=>[...new Set(subs.map(s=>s.category).filter(Boolean))],[subs]);
   const cards=useMemo(()=>[...new Set(subs.map(s=>s.card||"Belirtilmedi"))],[subs]);
-  const filtered=useMemo(()=>{
+  const matches=(s)=>{
     const q=query.trim().toLocaleLowerCase("tr");
-    return subs.filter(s=>{
-      const text=`${s.name} ${s.category} ${s.card}`.toLocaleLowerCase("tr");
-      return text.includes(q) && (categoryFilter==="Tümü"||s.category===categoryFilter) && (cardFilter==="Tümü"||(s.card||"Belirtilmedi")===cardFilter);
-    }).sort((a,b)=>daysOf(a)-daysOf(b));
-  },[subs,daysMap,query,categoryFilter,cardFilter]);
+    const text=`${s.name} ${s.category} ${s.card}`.toLocaleLowerCase("tr");
+    return text.includes(q) && (categoryFilter==="Tümü"||s.category===categoryFilter) && (cardFilter==="Tümü"||(s.card||"Belirtilmedi")===cardFilter);
+  };
+  const filtered=useMemo(()=>active.filter(matches).sort((a,b)=>daysOf(a)-daysOf(b)),[active,daysMap,query,categoryFilter,cardFilter]);
+  const filteredArchived=useMemo(()=>archived.filter(matches),[archived,query,categoryFilter,cardFilter]);
   const filtersActive = query || categoryFilter!=="Tümü" || cardFilter!=="Tümü";
   const clearFilters = () => { setQuery(""); setCategoryFilter("Tümü"); setCardFilter("Tümü"); };
 
-  const monthlyTotal=useMemo(()=>subs.reduce((sum,s)=>sum+monthlyCost(s),0),[subs]);
+  const monthlyTotal=useMemo(()=>active.reduce((sum,s)=>sum+monthlyCost(s),0),[active,toTry]);
   const yearlyTotal=monthlyTotal*12;
-  const upcoming=useMemo(()=>[...subs].sort((a,b)=>daysOf(a)-daysOf(b)).slice(0,6),[subs,daysMap]);
-  const categoryTotals=useMemo(()=>{ const map={}; subs.forEach(s=>{ map[s.category]=(map[s.category]||0)+monthlyCost(s); }); return Object.entries(map).sort((a,b)=>b[1]-a[1]); },[subs]);
+  const paidCount=useMemo(()=>active.filter(s=>!inTrial(s)).length,[active]);
+  const upcoming=useMemo(()=>[...active].sort((a,b)=>daysOf(a)-daysOf(b)).slice(0,6),[active,daysMap]);
+  const categoryTotals=useMemo(()=>{ const map={}; active.forEach(s=>{ const v=monthlyCost(s); if(v) map[s.category]=(map[s.category]||0)+v; }); return Object.entries(map).sort((a,b)=>b[1]-a[1]); },[active,toTry]);
   const maxCat=Math.max(...categoryTotals.map(([,v])=>v),1);
-  const dueSoon=useMemo(()=>subs.filter(s=>daysOf(s)<=7),[subs,daysMap]);
-  const dueSoonTotal=dueSoon.reduce((sum,s)=>sum+toTry(s.price,s.currency),0);
-  // Bu ay: tüm aylıklar + ödeme ayı bu ay olan yıllıklar
-  const thisMonthTotal=useMemo(()=>{ const m=new Date().getMonth()+1; return subs.reduce((sum,s)=>sum+(s.cycle==="yearly"?(Number(s.paymentMonth)===m?toTry(s.price,s.currency):0):toTry(s.price,s.currency)),0); },[subs]);
+  const dueSoon=useMemo(()=>active.filter(s=>daysOf(s)<=7),[active,daysMap]);
+  const dueSoonTotal=dueSoon.reduce((sum,s)=>sum+chargeTry(s,toTry),0);
 
-  // Bu ayın ödeme akışı: ödenen / kalan
+  // Bu ayın ödeme akışı (tüm periyotlar, deneme ve durum dikkate alınır): ödenen / kalan
   const flow=useMemo(()=>{
-    const now=new Date(); const m=now.getMonth()+1; const today=now.getDate();
-    const dim=new Date(now.getFullYear(), m, 0).getDate();
-    const items=subs.filter(s=>s.cycle!=="yearly"||Number(s.paymentMonth)===m)
-      .map(s=>({ s, day:Math.min(Math.max(Number(s.paymentDay||1),1),28), amount:toTry(s.price,s.currency) }))
-      .sort((a,b)=>a.day-b.day);
-    const done=items.filter(i=>i.day<today);
-    return { items, today, dim, monthName:now.toLocaleDateString("tr-TR",{month:"long"}).replace(/^./,c=>c.toLocaleUpperCase("tr")),
-      doneCount:done.length, paid:done.reduce((t,i)=>t+i.amount,0), left:items.filter(i=>i.day>=today).reduce((t,i)=>t+i.amount,0) };
-  },[subs]);
-  const cardTotals=useMemo(()=>{ const map={}; subs.forEach(s=>{ const k=s.card||"Belirtilmedi"; (map[k] ||= { total:0, count:0 }); map[k].total+=monthlyCost(s); map[k].count++; }); return Object.entries(map).sort((a,b)=>b[1].total-a[1].total); },[subs]);
-  const filteredMonthly=useMemo(()=>filtered.reduce((t,s)=>t+monthlyCost(s),0),[filtered]);
+    const now=new Date(); const y=now.getFullYear(); const m0=now.getMonth(); const todayNum=now.getDate();
+    const dim=new Date(y, m0+1, 0).getDate();
+    const items=subs.flatMap(s=>paymentDaysInMonth(s,y,m0).map(day=>({ s, day, amount:chargeTry(s,toTry) }))).sort((a,b)=>a.day-b.day);
+    const done=items.filter(i=>i.day<todayNum);
+    return { items, today:todayNum, dim, monthName:now.toLocaleDateString("tr-TR",{month:"long"}).replace(/^./,c=>c.toLocaleUpperCase("tr")),
+      total:items.reduce((t,i)=>t+i.amount,0), doneCount:done.length, paid:done.reduce((t,i)=>t+i.amount,0), left:items.filter(i=>i.day>=todayNum).reduce((t,i)=>t+i.amount,0) };
+  },[subs,toTry]);
+  const thisMonthTotal=flow.total;
+  const cardTotals=useMemo(()=>{ const map={}; active.forEach(s=>{ const k=s.card||"Belirtilmedi"; (map[k] ||= { total:0, count:0 }); map[k].total+=monthlyCost(s); map[k].count++; }); return Object.entries(map).sort((a,b)=>b[1].total-a[1].total); },[active,toTry]);
+  const filteredMonthly=useMemo(()=>filtered.reduce((t,s)=>t+monthlyCost(s),0),[filtered,toTry]);
+
+  // İçgörüler
+  const trials=useMemo(()=>active.filter(s=>inTrial(s)).sort((a,b)=>trialDaysLeft(a)-trialDaysLeft(b)),[active]);
+  const hikes=useMemo(()=>active.map(s=>({ s, ch:lastPriceChange(s) })).filter(x=>x.ch && x.ch.pct>0).sort((a,b)=>b.ch.date-a.ch.date),[active]);
+  const savings=useMemo(()=>archived.filter(s=>statusOf(s)==="cancelled").reduce((acc,s)=>{ const v=savingsOf(s,toTry); return { monthly:acc.monthly+v.monthly, total:acc.total+v.total, count:acc.count+1 }; },{ monthly:0, total:0, count:0 }),[archived,toTry]);
+  const sharedCount=active.filter(s=>shareCount(s)>1).length;
+  const budgetPct=budget ? thisMonthTotal/budget*100 : 0;
+  const year=new Date().getFullYear();
 
   function download(blob,name){ const url=URL.createObjectURL(blob); const a=document.createElement("a"); a.href=url; a.download=name; a.click(); URL.revokeObjectURL(url); }
   function exportCsv(){
-    const rows=[["Platform","Tutar","Para Birimi","Periyot","Ödeme Günü","Ödeme Ayı","Kategori","Kart","İkon Tipi","İkon"],...subs.map(s=>[s.name,s.price,s.currency,s.cycle,s.paymentDay,s.paymentMonth||"",s.category,s.card,s.iconType||"auto",s.customIcon||""])];
+    const rows=[["Platform","Tutar","Para Birimi","Periyot","Ödeme Günü","Ödeme Ayı","Haftanın Günü","Kategori","Kart","Durum","Deneme Bitişi","Kişi Sayısı","Senin Payın (TL)","Aylık Maliyet (TL)","İkon Tipi","İkon"],
+      ...subs.map(s=>[s.name,s.price,s.currency,s.cycle,s.cycle==="weekly"?"":s.paymentDay,s.paymentMonth||"",s.cycle==="weekly"?s.paymentWeekday:"",s.category,s.card,statusOf(s),s.trialEnd||"",shareCount(s),chargeTry(s,toTry).toFixed(2),monthlyCostAfterTrial(s,toTry).toFixed(2),s.iconType||"auto",s.customIcon||""])];
     const csv=rows.map(r=>r.map(c=>`"${String(c).replaceAll('"','""')}"`).join(",")).join("\n");
     download(new Blob(["﻿"+csv],{type:"text/csv;charset=utf-8"}),"abonelikler.csv"); showToast("CSV indirildi");
   }
@@ -218,13 +268,23 @@ export default function App(){
         <div className="heroMain">
           <span className="eyebrow" id="hero-label">Aylık toplam</span>
           <p className="heroValue num"><span>{total.int}</span><small>,{total.dec} ₺</small></p>
-          <p className="heroSub">{subs.length ? `${subs.length} aktif abonelik` : "Henüz abonelik yok"}</p>
+          <p className="heroSub">{active.length ? `${paidCount} aktif abonelik${trials.length ? ` · ${trials.length} deneme` : ""}` : "Henüz abonelik yok"}</p>
+          {active.length>0 && (budget ? (
+            <button className={`budget${budgetPct>100 ? " isOver" : budgetPct>85 ? " isNear" : ""}`} onClick={()=>setBudgetOpen(true)}
+              aria-label={`Bu ay bütçe: ${money(thisMonthTotal)} / ${money(budget)}, yüzde ${Math.round(budgetPct)}. Bütçeyi düzenle`}>
+              <span className="budgetTop"><span><Target size={14} aria-hidden="true"/> Bu ay bütçe</span><span className="num">%{Math.round(budgetPct)}</span></span>
+              <span className="budgetTrack"><motion.span className="budgetFill" initial={{scaleX:0}} animate={{scaleX:Math.min(budgetPct,100)/100}} transition={{duration:.5, ease:[.2,.8,.2,1]}}/></span>
+              <span className="budgetSub num">{budgetPct>100 ? `${money(thisMonthTotal-budget)} aştın` : `${money(budget-thisMonthTotal)} kaldı`} · {money(budget)}</span>
+            </button>
+          ) : (
+            <button className="btn btnLink budgetSet" onClick={()=>setBudgetOpen(true)}><Target size={16} aria-hidden="true"/> Aylık bütçe belirle</button>
+          ))}
         </div>
         <dl className="stats">
           <div className="stat"><dt>Bu ay ödenecek</dt><dd className="num">{money(thisMonthTotal)}</dd></div>
           <div className="stat"><dt>7 gün içinde</dt><dd className="num">{dueSoon.length} ödeme</dd>{dueSoon.length>0 && <span className="statNote num">{money(dueSoonTotal)}</span>}</div>
           <div className="stat"><dt>Yıllık toplam</dt><dd className="num">{money(yearlyTotal)}</dd></div>
-          <div className="stat wideOnly"><dt>Abonelik başına</dt><dd className="num">{money(subs.length ? monthlyTotal/subs.length : 0)}</dd><span className="statSub">aylık ortalama</span></div>
+          <div className="stat wideOnly"><dt>Abonelik başına</dt><dd className="num">{money(paidCount ? monthlyTotal/paidCount : 0)}</dd><span className="statSub">aylık ortalama</span></div>
         </dl>
       </section>
 
@@ -233,6 +293,59 @@ export default function App(){
           <Cloud size={20} aria-hidden="true"/>
           <p>Bu cihazda bulutta olmayan <strong>{pendingLocal.length} kayıt</strong> var.</p>
           <button className="btn btnPrimary btnSm" onClick={migrateLocal}>Buluta aktar</button>
+        </div>
+      )}
+
+      {budget>0 && budgetPct>100 && (
+        <div className="banner bannerDanger" role="status">
+          <Target size={20} aria-hidden="true"/>
+          <p>{flow.monthName} ödemelerin bütçeni <strong className="num">{money(thisMonthTotal-budget)}</strong> aşıyor.</p>
+          <button className="btn btnGhost btnSm" onClick={()=>{ clearFilters(); setView("abonelikler"); }}>Aboneliklere bak</button>
+        </div>
+      )}
+
+      {subs.length>0 && (
+        <div className="insights">
+          {trials.length>0 && (
+            <section className="card insight insightTrial" aria-labelledby="trial-title">
+              <header className="insightHead"><Gift size={18} aria-hidden="true"/><h2 id="trial-title">Deneme süreleri</h2></header>
+              <ul className="miniRows">
+                {trials.slice(0,3).map(s => { const left=trialDaysLeft(s); return (
+                  <li key={s.id}><button className="miniRow" onClick={()=>openEdit(s)}>
+                    <Logo sub={s} size="xs"/><span className="grow">{s.name}</span>
+                    <span className={left<=1 ? "pill pillDanger" : left<=3 ? "pill pillWarn" : "pill"}>{left===0 ? "Bugün bitiyor" : left===1 ? "Yarın bitiyor" : `${left} gün`}</span>
+                  </button></li>
+                ); })}
+              </ul>
+              <p className="insightFoot">Bitince ayda <strong className="num">{money(trials.reduce((t,s)=>t+monthlyCostAfterTrial(s,toTry),0))}</strong> eklenecek.</p>
+            </section>
+          )}
+          {hikes.length>0 && (
+            <section className="card insight insightHike" aria-labelledby="hike-title">
+              <header className="insightHead"><TrendingUp size={18} aria-hidden="true"/><h2 id="hike-title">Son zamlar</h2></header>
+              <ul className="miniRows">
+                {hikes.slice(0,3).map(({s,ch}) => (
+                  <li key={s.id}><button className="miniRow" onClick={()=>openEdit(s)}>
+                    <Logo sub={s} size="xs"/><span className="grow">{s.name}</span>
+                    <span className="pill pillDanger num">+%{Math.round(ch.pct)}</span>
+                  </button></li>
+                ))}
+              </ul>
+              <p className="insightFoot">Son 12 ayda {hikes.length} abonelik zamlandı.</p>
+            </section>
+          )}
+          {savings.count>0 && (
+            <section className="card insight insightSave" aria-labelledby="save-title">
+              <header className="insightHead"><PiggyBank size={18} aria-hidden="true"/><h2 id="save-title">Tasarruf</h2></header>
+              <p className="insightBig num">{money(savings.monthly)}<small> / ay</small></p>
+              <p className="insightFoot">{savings.count} iptal · bugüne kadar yaklaşık <strong className="num">{money(savings.total)}</strong> cebinde kaldı.</p>
+            </section>
+          )}
+          <button className="card insight insightYear" onClick={()=>setYearOpen(true)}>
+            <header className="insightHead"><Sparkles size={18} aria-hidden="true"/><h2>{year} özetin</h2></header>
+            <p className="insightFoot">Yıl boyunca ne kadar harcadın, en büyük kalem hangisi, zamlar ne getirdi?</p>
+            <span className="insightCta">Özeti aç <ChevronRight size={16} aria-hidden="true"/></span>
+          </button>
         </div>
       )}
 
@@ -247,7 +360,7 @@ export default function App(){
                 <li key={s.id} className={i>=5 ? "wideOnly" : undefined}>
                   <button className="row" onClick={()=>openEdit(s)}>
                     <Logo sub={s}/>
-                    <span className="rowMain"><strong>{s.name}</strong><span>{shortDate(s)}</span></span>
+                    <span className="rowMain"><strong>{s.name}</strong><span>{inTrial(s) ? `Deneme ${parseDate(s.trialEnd).toLocaleDateString("tr-TR",{day:"numeric",month:"long"})} bitiyor` : shortDate(s)}</span></span>
                     <span className="rowEnd"><strong className="num">{priceLabel(s)}</strong><DuePill days={daysOf(s)}/></span>
                   </button>
                 </li>
@@ -312,7 +425,7 @@ export default function App(){
   const list = (
     <div className="stack">
       <header className="pageHead">
-        <div><h1 className="pageTitle">Abonelikler</h1><p className="muted">{subs.length} kayıt · aylık {money(monthlyTotal)}</p></div>
+        <div><h1 className="pageTitle">Abonelikler</h1><p className="muted">{active.length} aktif{archived.length ? ` · ${archived.length} arşivde` : ""} · aylık {money(monthlyTotal)}</p></div>
         <button className="btn btnPrimary hideMobile" onClick={openNew}><Plus size={18} aria-hidden="true"/> Abonelik ekle</button>
       </header>
 
@@ -342,7 +455,7 @@ export default function App(){
           </div>
         </div>
           <dl className="sideSummary wideOnly">
-            <div><dt>Gösterilen</dt><dd className="num">{filtered.length} / {subs.length}</dd></div>
+            <div><dt>Gösterilen</dt><dd className="num">{filtered.length} / {active.length}</dd></div>
             <div><dt>Aylık tutar</dt><dd className="num">{money(filteredMonthly)}</dd></div>
             <div><dt>Yıllık tutar</dt><dd className="num">{money(filteredMonthly*12)}</dd></div>
           </dl>
@@ -358,14 +471,19 @@ export default function App(){
                 const days = daysOf(s);
                 return (
                   <motion.li key={s.id} layout="position" initial={{opacity:0}} animate={{opacity:1}} exit={{opacity:0, transition:{duration:.12}}}>
-                    <button className="row rowLg" onClick={()=>openEdit(s)} aria-label={`${s.name}, ${priceLabel(s)} ${cycleLabel(s.cycle)}, ${dayLabel(days)} sonra. Düzenle`}>
+                    <button className="row rowLg" onClick={()=>openEdit(s)} aria-label={`${s.name}, ${priceLabel(s)} ${cycleLabel(s.cycle)}${inTrial(s) ? ", deneme süresinde" : ""}, ${dayLabel(days)} sonra. Düzenle`}>
                       <Logo sub={s}/>
                       <span className="rowMain">
                         <strong>{s.name}</strong>
-                        <span>{[s.category, s.card && s.card!=="Belirtilmedi" ? s.card : null].filter(Boolean).join(" · ")}</span>
+                        <span className="rowMeta">
+                          {inTrial(s) && <span className="tag tagTrial"><Gift size={12} aria-hidden="true"/> Deneme</span>}
+                          {shareCount(s)>1 && <span className="tag"><Users size={12} aria-hidden="true"/> {shareCount(s)} kişi</span>}
+                          {lastPriceChange(s)?.pct>0 && <span className="tag tagHike"><TrendingUp size={12} aria-hidden="true"/> %{Math.round(lastPriceChange(s).pct)}</span>}
+                          <span>{[s.category, s.card && s.card!=="Belirtilmedi" ? s.card : null].filter(Boolean).join(" · ")}</span>
+                        </span>
                       </span>
                       <span className="rowDate"><DuePill days={days}/><span className="muted">{shortDate(s)}</span></span>
-                      <span className="rowEnd"><strong className="num">{priceLabel(s)}</strong><span className="muted">{cycleLabel(s.cycle)}</span></span>
+                      <span className="rowEnd"><strong className="num">{priceLabel(s)}</strong><span className="muted">{shareCount(s)>1 ? `payın ${money(chargeTry(s,toTry))}` : cycleLabel(s.cycle)}</span></span>
                       <ChevronRight className="rowChevron" size={18} aria-hidden="true"/>
                     </button>
                   </motion.li>
@@ -377,11 +495,35 @@ export default function App(){
       ) : (
         <div className="empty card">
           <Inbox size={28} aria-hidden="true"/>
-          <p><strong>Eşleşen abonelik yok.</strong></p>
-          <button className="btn btnGhost" onClick={clearFilters}>Filtreleri temizle</button>
+          <p><strong>{filtersActive ? "Eşleşen abonelik yok." : "Aktif abonelik yok."}</strong></p>
+          {filtersActive ? <button className="btn btnGhost" onClick={clearFilters}>Filtreleri temizle</button> : <button className="btn btnPrimary" onClick={openNew}><Plus size={18} aria-hidden="true"/> Abonelik ekle</button>}
         </div>
       )}
       {filtersActive && filtered.length>0 && <p className="muted center">{filtered.length} sonuç · <button className="btn btnLink inline" onClick={clearFilters}>filtreleri temizle</button></p>}
+      {filteredArchived.length>0 && (
+        <details className="archive card cardFlush">
+          <summary><Archive size={18} aria-hidden="true"/><span className="grow">Arşiv <span className="muted">· {filteredArchived.length} abonelik</span></span>
+            {savings.monthly>0 && <span className="pill pillOk num">ayda {money(savings.monthly)} tasarruf</span>}</summary>
+          <ul className="rows">
+            {filteredArchived.map(s => (
+              <li key={s.id}>
+                <button className="row rowLg isArchived" onClick={()=>openEdit(s)} aria-label={`${s.name}, ${statusOf(s)==="cancelled" ? "iptal edildi" : "duraklatıldı"}. Düzenle`}>
+                  <Logo sub={s}/>
+                  <span className="rowMain">
+                    <strong>{s.name}</strong>
+                    <span className="rowMeta">
+                      <span className="tag">{statusOf(s)==="cancelled" ? <><X size={12} aria-hidden="true"/> İptal</> : <><PauseCircle size={12} aria-hidden="true"/> Duraklatıldı</>}</span>
+                      <span>{(()=>{ const d=parseDate(statusOf(s)==="cancelled" ? s.cancelledAt : s.pausedAt); return d ? d.toLocaleDateString("tr-TR",{day:"numeric",month:"long",year:"numeric"}) : s.category; })()}</span>
+                    </span>
+                  </span>
+                  <span className="rowEnd"><strong className="num">{priceLabel(s)}</strong><span className="muted">{cycleLabel(s.cycle)}</span></span>
+                  <ChevronRight className="rowChevron" size={18} aria-hidden="true"/>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
       </div>
       </div>
     </div>
@@ -440,6 +582,9 @@ export default function App(){
     <SubscriptionSheet open={sheet.open} editing={sheet.editing} onClose={()=>setSheet({open:false, editing:null})}
       onSave={saveSub} onDelete={removeSub} categories={categories} cards={cards.filter(c=>c!=="Belirtilmedi")}/>
 
+    <YearSummary open={yearOpen} onClose={()=>setYearOpen(false)} subs={subs} toTry={toTry} year={year}/>
+    <BudgetSheet open={budgetOpen} onClose={()=>setBudgetOpen(false)} budget={budget} thisMonth={thisMonthTotal} monthlyAvg={monthlyTotal} onSave={saveBudget}/>
+
     <Sheet open={menuOpen} onClose={()=>setMenuOpen(false)} title={user ? (user.displayName || "Hesabın") : "Ayarlar"} labelledBy="menu-title"
       description={user ? user.email : "Kayıtların şu an yalnızca bu cihazda."}>
       <div className="menu">
@@ -451,6 +596,12 @@ export default function App(){
         ) : firebaseReady && (
           <button className="menuItem" onClick={()=>{ setMenuOpen(false); googleLogin(); }}><LogIn size={20} aria-hidden="true"/><span><strong>Google ile gir</strong><small>Cihazların arasında eşitle, bildirim al</small></span></button>
         )}
+        <p className="menuLabel">Planlama</p>
+        <button className="menuItem" onClick={()=>{ setMenuOpen(false); setBudgetOpen(true); }}><Target size={20} aria-hidden="true"/><span><strong>Aylık bütçe</strong><small>{budget ? `${money(budget)} · bu ay %${Math.round(budgetPct)}` : "Belirlenmedi"}</small></span></button>
+        <button className="menuItem" onClick={()=>{ setMenuOpen(false); setYearOpen(true); }} disabled={!subs.length}><Sparkles size={20} aria-hidden="true"/><span><strong>{year} özetin</strong><small>Yıllık harcama, en büyük kalem, zamlar</small></span></button>
+        <button className="menuItem" onClick={async()=>{ const r=await refreshRates({ force:true }); setRates(r); showToast(r.fetchedAt ? "Kurlar güncellendi" : "Kurlara ulaşılamadı"); }}>
+          <Coins size={20} aria-hidden="true"/><span><strong>Döviz kurları</strong>
+          <small className="num">1 $ = {rates.USD.toLocaleString("tr-TR",{maximumFractionDigits:2})} ₺ · 1 € = {rates.EUR.toLocaleString("tr-TR",{maximumFractionDigits:2})} ₺ · {rates.date ? `${parseDate(rates.date)?.toLocaleDateString("tr-TR",{day:"numeric",month:"short"}) || rates.date} (${rates.source})` : "yaklaşık değer"} · yenile</small></span></button>
         <p className="menuLabel">Veri</p>
         <button className="menuItem" onClick={exportCsv} disabled={!subs.length}><Download size={20} aria-hidden="true"/><span><strong>CSV olarak indir</strong><small>Excel ve Numbers için</small></span></button>
         <button className="menuItem" onClick={exportJson} disabled={!subs.length}><Download size={20} aria-hidden="true"/><span><strong>Yedek indir</strong><small>JSON dosyası</small></span></button>
@@ -474,5 +625,33 @@ function EmptyStart({ onAdd }){
       <p>Netflix, Spotify, iCloud… Ödeme günü yaklaşınca burada ve takvimde görünür.</p>
       <button className="btn btnPrimary" onClick={onAdd}><Plus size={18} aria-hidden="true"/> Abonelik ekle</button>
     </div>
+  );
+}
+
+function BudgetSheet({ open, onClose, budget, thisMonth, monthlyAvg, onSave }){
+  const [value,setValue] = useState("");
+  const [saving,setSaving] = useState(false);
+  useEffect(() => { if(open){ setValue(budget ? String(budget) : ""); setSaving(false); } }, [open, budget]);
+  const v = Number(value);
+  async function submit(e){ e.preventDefault(); setSaving(true); await onSave(value === "" ? 0 : v); }
+  return (
+    <Sheet open={open} onClose={onClose} title="Aylık bütçe" labelledBy="budget-title" initialFocus="input"
+      description="Bu ayki ödemelerin bu tutarı geçince Özet'te uyarı görürsün."
+      footer={<div className="btnRow">
+        {budget>0 && <button type="button" className="btn btnGhost" onClick={()=>onSave(0)} disabled={saving}>Kaldır</button>}
+        <button type="submit" form="budget-form" className="btn btnPrimary grow" disabled={saving || (value !== "" && !(v > 0))}><Check size={18} aria-hidden="true"/> Kaydet</button>
+      </div>}>
+      <form id="budget-form" className="formStack" onSubmit={submit} noValidate>
+        <label className="field">
+          <span className="fieldLabel">Aylık limit (₺)</span>
+          <input className="input num" type="number" min="0" step="1" inputMode="numeric" placeholder="Örn: 1500" value={value} onChange={e=>setValue(e.target.value)}/>
+        </label>
+        <dl className="flowStats">
+          <div><dt>Bu ay ödenecek</dt><dd className="num">{money(thisMonth)}</dd></div>
+          <div><dt>Aylık ortalama</dt><dd className="num">{money(monthlyAvg)}</dd></div>
+        </dl>
+        {v > 0 && <p className={thisMonth > v ? "fieldError" : "fieldHint"}>{thisMonth > v ? `Bu ay ${money(thisMonth - v)} aşıyorsun.` : `Bu ay ${money(v - thisMonth)} payın kalıyor.`}</p>}
+      </form>
+    </Sheet>
   );
 }

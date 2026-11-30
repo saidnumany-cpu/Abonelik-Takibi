@@ -45,3 +45,16 @@ curl -H "Authorization: Bearer CRON_SECRET_DEGERI" https://abonelik-takibi.verce
 ```
 
 Sonra Deploy.
+
+## Özellikler
+
+- Haftalık, aylık, 3 aylık, 6 aylık ve yıllık periyotlar. 29–31 gibi ödeme günleri kısa aylarda ayın son gününe kayar.
+- Ücretsiz deneme takibi: deneme bitene kadar toplamlara eklenmez, bitmeden bir gün önce ve bittiği gün bildirim gider.
+- Duraklat / iptal et: arşive alınır, iptallerden aylık ve toplam tasarruf Özet'te görünür.
+- Fiyat geçmişi: fiyat değişince eski fiyat kaydedilir, son 12 aydaki zamlar listelenir.
+- Paylaşılan abonelik: kişi sayısı girilince tüm toplamlar senin payınla hesaplanır.
+- Aylık bütçe: girişliyken hesapla eşitlenir, aşılınca uyarı verir.
+- Yıllık özet ekranı (paylaşılabilir).
+- Hızlı ekleme şablonları (tutar bilerek boş gelir).
+- Canlı döviz kurları: `/api/rates` (Avrupa Merkez Bankası verisi, 6 saat önbellek). Ek ortam değişkeni gerekmez.
+- Ana ekran kısayolları (`manifest.json` → `shortcuts`): Android ve masaüstü Chrome/Edge'de çalışır; iOS Safari desteklemez.
