@@ -147,9 +147,10 @@ main:focus{outline:none}
 
 /* ---------- Sekmeler ---------- */
 .tabsTop{display:flex;gap:4px;padding:4px;border-radius:999px;background:var(--surface-2);border:1px solid var(--border)}
-.tabsTop .tab{display:flex;align-items:center;gap:8px;min-height:40px;padding:0 16px;border-radius:999px;color:var(--text-2);font-weight:600;font-size:15px;transition:background-color var(--t-base) var(--ease),color var(--t-base) var(--ease)}
+.tabsTop .tab{position:relative;isolation:isolate;display:flex;align-items:center;gap:8px;min-height:40px;padding:0 16px;border-radius:999px;color:var(--text-2);font-weight:600;font-size:15px;transition:background-color var(--t-base) var(--ease),color var(--t-base) var(--ease)}
 .tabsTop .tab:hover{color:var(--text)}
-.tabsTop .tab.isOn{background:var(--seg-on);color:var(--text);box-shadow:var(--shadow)}
+.tabsTop .tab.isOn{color:var(--text)}
+.tabPill{position:absolute;inset:0;z-index:-1;border-radius:inherit;background:var(--seg-on);box-shadow:var(--shadow)}
 .tabsBottom{display:none}
 
 /* ---------- Durum ve avatar ---------- */
@@ -190,8 +191,31 @@ main:focus{outline:none}
 .cardHead h2{font-size:17px;font-weight:650;letter-spacing:-.015em}
 
 /* ---------- Özet (hero) ---------- */
-.hero{display:grid;grid-template-columns:minmax(260px,1fr) minmax(0,2.4fr);gap:32px;align-items:center;padding:28px 32px}
-.eyebrow{font-size:13px;font-weight:600;color:var(--text-2);text-transform:uppercase;letter-spacing:.06em}
+.hero{position:relative;isolation:isolate;overflow:hidden;display:grid;grid-template-columns:minmax(260px,1fr) minmax(0,2.4fr);gap:28px 32px;align-items:center;padding:28px 32px}
+.hero::before{content:"";position:absolute;inset:0;z-index:-1;pointer-events:none;opacity:.55;
+  background:radial-gradient(60% 90% at 0% 0%,color-mix(in srgb,var(--g1) 34%,transparent),transparent 70%),
+             radial-gradient(45% 80% at 38% 120%,color-mix(in srgb,var(--g2) 26%,transparent),transparent 70%),
+             radial-gradient(40% 70% at 100% 0%,color-mix(in srgb,var(--g3) 18%,transparent),transparent 70%)}
+.hero .stat{background:color-mix(in srgb,var(--surface-2) 78%,transparent);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px)}
+.statIcon{width:30px;height:30px;margin-bottom:6px;display:grid;place-items:center;border-radius:9px;color:var(--ic);background:color-mix(in srgb,var(--ic) 16%,transparent)}
+
+/* Harcama spektrumu */
+.spectrum{grid-column:1/-1;display:grid;gap:10px;padding-top:20px;border-top:1px solid var(--border)}
+.specHead{display:flex;justify-content:space-between;gap:12px;font-size:14px;color:var(--text-2);min-height:21px}
+.specHead b{color:var(--text);font-weight:650}
+.specHead .num{font-weight:650;color:var(--text)}
+.specBar{display:flex;gap:3px;height:22px}
+.specSeg{flex-basis:0;min-width:6px;height:100%;border-radius:6px;background:var(--c);transform-origin:bottom;transition:opacity var(--t-base) var(--ease),transform var(--t-fast) var(--ease),box-shadow var(--t-base);box-shadow:inset 0 0 0 1px rgba(255,255,255,.08)}
+.specSeg:first-child{border-top-left-radius:11px;border-bottom-left-radius:11px}
+.specSeg:last-child{border-top-right-radius:11px;border-bottom-right-radius:11px}
+.specSeg.isDim{opacity:.3}
+.specSeg.isOn{box-shadow:0 0 0 2px var(--surface),0 0 0 4px var(--c),0 6px 20px -6px var(--c)}
+.specLegend{display:flex;flex-wrap:wrap;gap:6px 18px;font-size:13.5px;color:var(--text-2)}
+.specLegend li{display:flex;align-items:center;gap:7px;cursor:default}
+.specLegend i{width:10px;height:10px;border-radius:3px;flex:0 0 auto}
+.specLegend b{color:var(--text);font-weight:600}
+.specMore{color:var(--text-3)}
+.eyebrow{font-size:15px;font-weight:600;color:var(--text-2)}
 .heroValue{margin-top:6px;display:flex;align-items:baseline;font-weight:700;letter-spacing:-.04em;line-height:1}
 .heroValue span{font-size:clamp(40px,6vw,56px)}
 .heroValue small{font-size:clamp(20px,2.6vw,26px);color:var(--text-2);font-weight:600;margin-left:2px}
@@ -236,7 +260,7 @@ main:focus{outline:none}
 .barTop span:first-child{font-weight:600}
 .barTop span:last-child{color:var(--text-2)}
 .barTrack{height:8px;border-radius:999px;background:var(--surface-3);overflow:hidden;align-self:center}
-.barFill{display:block;height:100%;width:100%;border-radius:inherit;background:var(--bar);transform-origin:left}
+.barFill{display:block;height:100%;width:100%;border-radius:inherit;background:var(--bc,var(--bar));transform-origin:left}
 .barPct{font-size:13px;color:var(--text-2);font-weight:600;min-width:36px;text-align:right}
 
 /* ---------- Abonelikler sayfası ---------- */
@@ -565,6 +589,9 @@ input[type=date].input{padding-right:10px}
   .hero{padding:20px;gap:20px}
   .stats{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
   .stats .stat:first-child{grid-column:1/-1;display:flex;justify-content:space-between;align-items:center}
+  .stats .stat:first-child{gap:12px}
+  .stats .stat:first-child dt{flex:1}
+  .stats .stat:first-child .statIcon{margin:0}
   .stat{padding:12px 14px}
   .stat dd{font-size:17px}
   .pageTitle{font-size:24px}
@@ -585,9 +612,12 @@ input[type=date].input{padding-right:10px}
 
   /* Alt sekme çubuğu */
   .tabsBottom{position:fixed;z-index:30;left:0;right:0;bottom:0;display:grid;grid-template-columns:repeat(5,1fr);align-items:center;height:calc(var(--tabbar-h) + env(safe-area-inset-bottom));padding:0 max(8px,env(safe-area-inset-right)) env(safe-area-inset-bottom) max(8px,env(safe-area-inset-left));background:color-mix(in srgb,var(--surface) 92%,transparent);backdrop-filter:saturate(1.4) blur(16px);-webkit-backdrop-filter:saturate(1.4) blur(16px);border-top:1px solid var(--border)}
-  .tabsBottom .tab{display:grid;justify-items:center;gap:2px;min-height:56px;align-content:center;color:var(--text-3);font-size:11px;font-weight:600;border-radius:var(--r-md);transition:color var(--t-base)}
+  .tabsBottom .tab{position:relative;display:grid;justify-items:center;gap:2px;min-height:56px;align-content:center;color:var(--text-3);font-size:11px;font-weight:600;border-radius:var(--r-md);transition:color var(--t-base)}
   .tabsBottom .tab.isOn{color:var(--text)}
   .tabsBottom .tab.isOn svg{color:var(--link)}
+  .tabDot{position:absolute;top:4px;left:50%;width:18px;height:3px;margin-left:-9px;border-radius:99px;background:var(--link)}
+
+  .specBar{height:18px}
   .fab{justify-self:center;width:52px;height:52px;border-radius:18px;display:grid;place-items:center;background:var(--primary);color:var(--on-primary);box-shadow:0 10px 24px -8px color-mix(in srgb,var(--primary) 70%,transparent);transition:transform var(--t-fast) var(--ease)}
   .fab:active{transform:scale(.94)}
   .toastRegion{bottom:calc(var(--tabbar-h) + 16px + env(safe-area-inset-bottom))}

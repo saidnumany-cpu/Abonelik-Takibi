@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { motion, AnimatePresence, MotionConfig } from "framer-motion";
+import { motion, AnimatePresence, MotionConfig, animate, useReducedMotion } from "framer-motion";
 import {
   Plus, Search, Bell, Download, LayoutGrid, List, CalendarDays, LogIn, LogOut,
   Cloud, CloudOff, Upload, Check, User, ChevronRight, MoreHorizontal, X, RefreshCw, Inbox, CreditCard,
-  Gift, PiggyBank, TrendingUp, Target, Sparkles, Users, Archive, Coins, PauseCircle
+  Gift, PiggyBank, TrendingUp, Target, Sparkles, Users, Archive, Coins, PauseCircle, Clock3, Repeat, Layers
 } from "lucide-react";
 import { auth, db, googleProvider, firebaseReady } from "./firebase";
 import Calendar from "./Calendar.jsx";
@@ -204,6 +204,11 @@ export default function App(){
   const upcoming=useMemo(()=>[...active].sort((a,b)=>daysOf(a)-daysOf(b)).slice(0,6),[active,daysMap]);
   const categoryTotals=useMemo(()=>{ const map={}; active.forEach(s=>{ const v=monthlyCost(s); if(v) map[s.category]=(map[s.category]||0)+v; }); return Object.entries(map).sort((a,b)=>b[1]-a[1]); },[active,toTry]);
   const maxCat=Math.max(...categoryTotals.map(([,v])=>v),1);
+  // Kategorinin rengi: o kategoride en çok tutan aboneliğin rengi
+  const catColor=useMemo(()=>{ const best={}; active.forEach(s=>{ const v=monthlyCost(s); if(v && (!best[s.category] || v>best[s.category].v)) best[s.category]={ v, c:s.color||"#64748b" }; }); return Object.fromEntries(Object.entries(best).map(([k,x])=>[k,x.c])); },[active,toTry]);
+  // Harcama spektrumu: her abonelik kendi renginde, payı kadar
+  const spectrum=useMemo(()=>active.map(s=>({ s, v:monthlyCost(s) })).filter(x=>x.v>0).sort((a,b)=>b.v-a.v),[active,toTry]);
+  const glow=spectrum.slice(0,3).map(x=>x.s.color||"#2563eb");
   const dueSoon=useMemo(()=>active.filter(s=>daysOf(s)<=7),[active,daysMap]);
   const dueSoonTotal=dueSoon.reduce((sum,s)=>sum+chargeTry(s,toTry),0);
 
@@ -264,10 +269,11 @@ export default function App(){
 
   const overview = (
     <div className="stack ozetPage">
-      <section className="hero card" aria-labelledby="hero-label">
+      <section className="hero card" aria-labelledby="hero-label"
+        style={{ "--g1":glow[0]||"#2563eb", "--g2":glow[1]||glow[0]||"#7c3aed", "--g3":glow[2]||glow[0]||"#db2777" }}>
         <div className="heroMain">
           <span className="eyebrow" id="hero-label">Aylık toplam</span>
-          <p className="heroValue num"><span>{total.int}</span><small>,{total.dec} ₺</small></p>
+          <p className="heroValue num" aria-label={money(monthlyTotal)}><CountUp value={monthlyTotal}/></p>
           <p className="heroSub">{active.length ? `${paidCount} aktif abonelik${trials.length ? ` · ${trials.length} deneme` : ""}` : "Henüz abonelik yok"}</p>
           {active.length>0 && (budget ? (
             <button className={`budget${budgetPct>100 ? " isOver" : budgetPct>85 ? " isNear" : ""}`} onClick={()=>setBudgetOpen(true)}
@@ -281,11 +287,12 @@ export default function App(){
           ))}
         </div>
         <dl className="stats">
-          <div className="stat"><dt>Bu ay ödenecek</dt><dd className="num">{money(thisMonthTotal)}</dd></div>
-          <div className="stat"><dt>7 gün içinde</dt><dd className="num">{dueSoon.length} ödeme</dd>{dueSoon.length>0 && <span className="statNote num">{money(dueSoonTotal)}</span>}</div>
-          <div className="stat"><dt>Yıllık toplam</dt><dd className="num">{money(yearlyTotal)}</dd></div>
-          <div className="stat wideOnly"><dt>Abonelik başına</dt><dd className="num">{money(paidCount ? monthlyTotal/paidCount : 0)}</dd><span className="statSub">aylık ortalama</span></div>
+          <div className="stat" style={{"--ic":"#60a5fa"}}><span className="statIcon" aria-hidden="true"><CalendarDays size={16}/></span><dt>Bu ay ödenecek</dt><dd className="num">{money(thisMonthTotal)}</dd></div>
+          <div className="stat" style={{"--ic":"#fbbf24"}}><span className="statIcon" aria-hidden="true"><Clock3 size={16}/></span><dt>7 gün içinde</dt><dd className="num">{dueSoon.length} ödeme</dd>{dueSoon.length>0 && <span className="statNote num">{money(dueSoonTotal)}</span>}</div>
+          <div className="stat" style={{"--ic":"#c084fc"}}><span className="statIcon" aria-hidden="true"><Repeat size={16}/></span><dt>Yıllık toplam</dt><dd className="num">{money(yearlyTotal)}</dd></div>
+          <div className="stat wideOnly" style={{"--ic":"#34d399"}}><span className="statIcon" aria-hidden="true"><Layers size={16}/></span><dt>Abonelik başına</dt><dd className="num">{money(paidCount ? monthlyTotal/paidCount : 0)}</dd><span className="statSub">aylık ortalama</span></div>
         </dl>
+        {spectrum.length>0 && <Spectrum items={spectrum} total={monthlyTotal} onPick={openEdit}/>}
       </section>
 
       {pendingLocal.length>0 && (
@@ -376,7 +383,7 @@ export default function App(){
                 <li key={c}>
                   <button className="barRow" onClick={()=>{ clearFilters(); setCategoryFilter(c); setView("abonelikler"); }} aria-label={`${c}: ${money(v)}, toplamın yüzde ${monthlyTotal ? Math.round(v/monthlyTotal*100) : 0}'i. Bu kategorideki abonelikleri göster`}>
                     <span className="barTop"><span>{c}</span><span className="num">{money(v)}</span></span>
-                    <span className="barTrack"><motion.span className="barFill" initial={{scaleX:0}} animate={{scaleX:v/maxCat}} transition={{duration:.5, ease:[.2,.8,.2,1]}}/></span>
+                    <span className="barTrack"><motion.span className="barFill" style={{"--bc":catColor[c]}} initial={{scaleX:0}} animate={{scaleX:v/maxCat}} transition={{duration:.5, ease:[.2,.8,.2,1]}}/></span>
                     <span className="barPct num">%{monthlyTotal ? Math.round(v/monthlyTotal*100) : 0}</span>
                   </button>
                 </li>
@@ -538,7 +545,9 @@ export default function App(){
           <nav className="tabs tabsTop" aria-label="Bölümler">
             {VIEWS.map(({id,label,Icon}) => (
               <a key={id} href={`#${id}`} className={view===id ? "tab isOn" : "tab"} aria-current={view===id ? "page" : undefined}
-                onClick={e=>{ e.preventDefault(); setView(id); }}><Icon size={18} aria-hidden="true"/>{label}</a>
+                onClick={e=>{ e.preventDefault(); setView(id); }}>
+                {view===id && <motion.span className="tabPill" layoutId="tabPill" transition={{type:"spring", stiffness:500, damping:38}}/>}
+                <Icon size={18} aria-hidden="true"/>{label}</a>
             ))}
           </nav>
           <div className="topActions">
@@ -569,11 +578,11 @@ export default function App(){
 
       <nav className="tabs tabsBottom" aria-label="Bölümler">
         {VIEWS.slice(0,2).map(({id,label,Icon}) => (
-          <a key={id} href={`#${id}`} className={view===id ? "tab isOn" : "tab"} aria-current={view===id ? "page" : undefined} onClick={e=>{ e.preventDefault(); setView(id); }}><Icon size={22} aria-hidden="true"/><span>{label}</span></a>
+          <a key={id} href={`#${id}`} className={view===id ? "tab isOn" : "tab"} aria-current={view===id ? "page" : undefined} onClick={e=>{ e.preventDefault(); setView(id); }}>{view===id && <motion.i className="tabDot" layoutId="tabDot" transition={{type:"spring", stiffness:500, damping:38}}/>}<Icon size={22} aria-hidden="true"/><span>{label}</span></a>
         ))}
         <button className="fab" onClick={openNew} aria-label="Abonelik ekle"><Plus size={26} aria-hidden="true"/></button>
         {VIEWS.slice(2).map(({id,label,Icon}) => (
-          <a key={id} href={`#${id}`} className={view===id ? "tab isOn" : "tab"} aria-current={view===id ? "page" : undefined} onClick={e=>{ e.preventDefault(); setView(id); }}><Icon size={22} aria-hidden="true"/><span>{label}</span></a>
+          <a key={id} href={`#${id}`} className={view===id ? "tab isOn" : "tab"} aria-current={view===id ? "page" : undefined} onClick={e=>{ e.preventDefault(); setView(id); }}>{view===id && <motion.i className="tabDot" layoutId="tabDot" transition={{type:"spring", stiffness:500, damping:38}}/>}<Icon size={22} aria-hidden="true"/><span>{label}</span></a>
         ))}
         <button className="tab" onClick={()=>setMenuOpen(true)} aria-haspopup="dialog"><MoreHorizontal size={22} aria-hidden="true"/><span>Daha fazla</span></button>
       </nav>
@@ -653,5 +662,54 @@ function BudgetSheet({ open, onClose, budget, thisMonth, monthlyAvg, onSave }){
         {v > 0 && <p className={thisMonth > v ? "fieldError" : "fieldHint"}>{thisMonth > v ? `Bu ay ${money(thisMonth - v)} aşıyorsun.` : `Bu ay ${money(v - thisMonth)} payın kalıyor.`}</p>}
       </form>
     </Sheet>
+  );
+}
+
+/* Sayıyı açılışta ve değiştiğinde yumuşakça sayarak gösterir */
+function CountUp({ value }){
+  const reduce = useReducedMotion();
+  const [shown,setShown] = useState(reduce ? value : 0);
+  const from = useRef(reduce ? value : 0);
+  useEffect(() => {
+    if(reduce){ setShown(value); from.current = value; return; }
+    const controls = animate(from.current, value, { duration: from.current === 0 ? 1.1 : .5, ease:[.2,.8,.2,1], onUpdate: v => setShown(v) });
+    from.current = value;
+    return () => controls.stop();
+  }, [value, reduce]);
+  const p = moneyParts(shown);
+  return <><span aria-hidden="true">{p.int}</span><small aria-hidden="true">,{p.dec} ₺</small></>;
+}
+
+/* Harcama spektrumu: aylık toplamın abonelik abonelik dağılımı, her dilim kendi marka renginde */
+function Spectrum({ items, total, onPick }){
+  const [hover,setHover] = useState(null);
+  const legend = items.slice(0,5);
+  const rest = items.length - legend.length;
+  const focus = hover != null ? items[hover] : null;
+  return (
+    <div className="spectrum">
+      <div className="specHead">
+        <span>{focus ? <><b>{focus.s.name}</b> · {money(focus.v)} / ay</> : "Paranın gittiği yer"}</span>
+        <span className="num">{focus ? `%${Math.round(focus.v/total*100)}` : `${items.length} abonelik`}</span>
+      </div>
+      <div className="specBar" onMouseLeave={()=>setHover(null)}>
+        {items.map((x,i) => (
+          <motion.button key={x.s.id} className={hover===i ? "specSeg isOn" : hover!=null ? "specSeg isDim" : "specSeg"}
+            style={{ flexGrow:x.v, "--c":x.s.color||"#64748b" }}
+            initial={{ scaleY:0, opacity:0 }} animate={{ scaleY:1, opacity:1 }}
+            transition={{ delay:.15 + i*.05, duration:.45, ease:[.2,.8,.2,1] }}
+            onMouseEnter={()=>setHover(i)} onFocus={()=>setHover(i)} onBlur={()=>setHover(null)} onClick={()=>onPick(x.s)}
+            aria-label={`${x.s.name}: ayda ${money(x.v)}, toplamın yüzde ${Math.round(x.v/total*100)}'i. Düzenle`}/>
+        ))}
+      </div>
+      <ul className="specLegend">
+        {legend.map((x,i) => (
+          <li key={x.s.id} onMouseEnter={()=>setHover(i)} onMouseLeave={()=>setHover(null)}>
+            <i style={{ background:x.s.color||"#64748b" }}/><span>{x.s.name}</span><b className="num">%{Math.round(x.v/total*100)}</b>
+          </li>
+        ))}
+        {rest>0 && <li className="specMore">+{rest} diğer</li>}
+      </ul>
+    </div>
   );
 }
