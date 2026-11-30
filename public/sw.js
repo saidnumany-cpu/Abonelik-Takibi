@@ -1,6 +1,6 @@
 // Abonelik Takip – tek service worker (önbellek + push bildirimleri)
 // Sürümü değiştirince eski önbellekler otomatik silinir.
-const CACHE = "abonelik-takip-v2";
+const CACHE = "abonelik-takip-v3";
 const PRECACHE = [
   "/",
   "/manifest.json",

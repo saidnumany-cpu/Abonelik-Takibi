@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
-import { ChevronLeft, ChevronRight, CalendarDays, Edit3 } from "lucide-react";
+import { ChevronLeft, ChevronRight, CalendarDays, Edit3, Gift, Users } from "lucide-react";
+import { paymentDaysInMonth, chargeTry, parseDate, shareCount } from "./billing.js";
 
 const MONTHS = ["Ocak","Şubat","Mart","Nisan","Mayıs","Haziran","Temmuz","Ağustos","Eylül","Ekim","Kasım","Aralık"];
 const WEEKDAYS = ["Pzt","Sal","Çar","Per","Cum","Cmt","Paz"];
@@ -7,12 +8,10 @@ const WEEKDAYS_LONG = ["Pazar","Pazartesi","Salı","Çarşamba","Perşembe","Cum
 
 const wholeTl = (v) => Math.round(v).toLocaleString("tr-TR") + " ₺";
 const exactTl = (v) => v.toLocaleString("tr-TR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " ₺";
-const clampDay = (d) => Math.min(Math.max(Number(d || 1), 1), 28);
-
-// Bir abonelik verilen ayda ödeniyor mu? Aylıklar her ay, yıllıklar sadece kendi ayında.
-function paysInMonth(sub, month) {
-  return sub.cycle !== "yearly" || Number(sub.paymentMonth || 1) === month + 1;
-}
+const SIGN = { USD: "$", EUR: "€" };
+const priceText = (s) => (s.currency === "TRY" || !s.currency ? exactTl(Number(s.price)) : `${Number(s.price).toLocaleString("tr-TR", { maximumFractionDigits: 2 })} ${SIGN[s.currency] || s.currency}`);
+// Bu gün, aboneliğin deneme süresinin bittiği (ilk ücretli) gün mü?
+const isTrialEnd = (s, y, m, d) => { const t = parseDate(s.trialEnd); return Boolean(t && t.getFullYear() === y && t.getMonth() === m && t.getDate() === d); };
 
 export default function Calendar({ subs, Logo, toTry, onEdit }) {
   const now = new Date();
@@ -27,15 +26,14 @@ export default function Calendar({ subs, Logo, toTry, onEdit }) {
   const byDay = useMemo(() => {
     const map = {};
     subs.forEach((s) => {
-      if (!paysInMonth(s, view.month)) return;
-      const d = clampDay(s.paymentDay);
-      (map[d] ||= []).push(s);
+      paymentDaysInMonth(s, view.year, view.month).forEach((d) => (map[d] ||= []).push(s));
     });
     return map;
-  }, [subs, view.month]);
+  }, [subs, view.year, view.month]);
+  const amount = (s) => chargeTry(s, toTry);
 
   const monthTotal = useMemo(
-    () => Object.values(byDay).flat().reduce((sum, s) => sum + toTry(s.price, s.currency), 0),
+    () => Object.values(byDay).flat().reduce((sum, s) => sum + amount(s), 0),
     [byDay, toTry]
   );
   const paymentCount = Object.values(byDay).flat().length;
@@ -67,7 +65,7 @@ export default function Calendar({ subs, Logo, toTry, onEdit }) {
 
   const selectedList = selected ? byDay[selected] || [] : [];
   const selectedDate = selected ? new Date(view.year, view.month, selected) : null;
-  const selectedTotal = selectedList.reduce((sum, s) => sum + toTry(s.price, s.currency), 0);
+  const selectedTotal = selectedList.reduce((sum, s) => sum + amount(s), 0);
 
   return (
     <section className="calendarCard card" aria-label="Ödeme takvimi">
@@ -95,7 +93,7 @@ export default function Calendar({ subs, Logo, toTry, onEdit }) {
               if (!day) return <div className="calCell calBlank" key={`b${i}`} />;
               const list = byDay[day] || [];
               const time = new Date(view.year, view.month, day).getTime();
-              const total = list.reduce((sum, s) => sum + toTry(s.price, s.currency), 0);
+              const total = list.reduce((sum, s) => sum + amount(s), 0);
               const cls = [
                 "calCell",
                 list.length && "hasPay",
@@ -145,9 +143,13 @@ export default function Calendar({ subs, Logo, toTry, onEdit }) {
                         <Logo sub={s} size="sm" />
                         <div>
                           <strong>{s.name}</strong>
-                          <span>{s.card && s.card !== "Belirtilmedi" ? s.card : s.category}</span>
+                          <span>
+                            {isTrialEnd(s, view.year, view.month, selected) ? <><Gift size={13} aria-hidden="true" /> Deneme bitiyor · ilk ödeme</>
+                              : shareCount(s) > 1 ? <><Users size={13} aria-hidden="true" /> {shareCount(s)} kişi · payın {exactTl(amount(s))}</>
+                              : s.card && s.card !== "Belirtilmedi" ? s.card : s.category}
+                          </span>
                         </div>
-                        <b>{s.currency === "TRY" ? exactTl(Number(s.price)) : `${s.price} ${s.currency}`}</b>
+                        <b>{priceText(s)}</b>
                         <button className="calEdit" onClick={() => onEdit(s)} aria-label={`${s.name} düzenle`} title="Düzenle"><Edit3 size={16} aria-hidden="true" /></button>
                       </li>
                     ))}
@@ -174,7 +176,7 @@ export default function Calendar({ subs, Logo, toTry, onEdit }) {
                       <span className="calMlDay num">{d}</span>
                       <Logo sub={s} size="xs" />
                       <span className="calMlName">{s.name}</span>
-                      <b className="num">{s.currency === "TRY" ? exactTl(Number(s.price)) : `${s.price} ${s.currency}`}</b>
+                      <b className="num">{priceText(s)}</b>
                     </button>
                   </li>
                 )))}
