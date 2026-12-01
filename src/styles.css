@@ -655,6 +655,7 @@ input[type=date].input{padding-right:10px}
   .fab:active{transform:scale(.94)}
   .toastRegion{bottom:calc(var(--tabbar-h) + 16px + env(safe-area-inset-bottom))}
   .topActions .iconBtn{display:none}
+  .topActions .iconBtn.themeBtn{display:grid}
 
   /* Alt sayfa */
   .sheetLayer{place-items:end stretch;padding:0;padding-top:env(safe-area-inset-top)}

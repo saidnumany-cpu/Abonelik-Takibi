@@ -15,7 +15,7 @@ import {
   withPriceHistory, lastPriceChange, savingsOf, isoDate, today, parseDate, readCachedRates, refreshRates
 } from "./billing.js";
 import { Logo, Sheet, Segmented, detectPlatform } from "./ui.jsx";
-import { getThemePref, setThemePref } from "./theme.js";
+import { getThemePref, setThemePref, resolveTheme } from "./theme.js";
 // Bildirim kodu (firebase/messaging) ayrı parçada; ilk açılışı hızlandırır
 const loadNotifications = () => import("./notifications");
 const enableNotifications = (...args) => loadNotifications().then(m => m.enableNotifications(...args));
@@ -64,6 +64,8 @@ export default function App(){
   const [menuOpen,setMenuOpen]=useState(false);
   const [themePref,setThemePrefState]=useState(getThemePref);
   const changeTheme = (v) => { setThemePref(v); setThemePrefState(v); };
+  const [,setSysTick]=useState(0);
+  useEffect(() => { const m=window.matchMedia?.("(prefers-color-scheme: light)"); if(!m) return; const f=()=>setSysTick(x=>x+1); m.addEventListener("change",f); return ()=>m.removeEventListener("change",f); }, []);
   const [yearOpen,setYearOpen]=useState(false);
   const yearMounted=useRef(false); if(yearOpen) yearMounted.current=true; // ilk açılıştan sonra kapanış animasyonu için takılı kalır
   const [budgetOpen,setBudgetOpen]=useState(false);
@@ -582,6 +584,11 @@ export default function App(){
           </nav>
           <div className="topActions">
             <span className={`syncPill sync-${sync.tone}`} role="status"><sync.Icon size={16} aria-hidden="true"/><span>{sync.label}</span></span>
+            {(() => { const isLight = resolveTheme(themePref) === "light"; return (
+              <button className="iconBtn themeBtn" onClick={()=>changeTheme(isLight ? "dark" : "light")}
+                aria-label={isLight ? "Gece moduna geç" : "Gündüz moduna geç"} title={isLight ? "Gece modu" : "Gündüz modu"}>
+                {isLight ? <Moon size={20} aria-hidden="true"/> : <Sun size={20} aria-hidden="true"/>}
+              </button>); })()}
             {user ? (
               <button className="avatarBtn" onClick={()=>setMenuOpen(true)} aria-label="Hesap ve ayarlar" aria-haspopup="dialog">
                 {user.photoURL ? <img src={user.photoURL} alt="" referrerPolicy="no-referrer"/> : <User size={20} aria-hidden="true"/>}
