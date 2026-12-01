@@ -4,8 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="description" content="Aboneliklerini, ödeme günlerini ve aylık harcamanı tek yerden takip et." />
-  <meta name="theme-color" content="#07090e" media="(prefers-color-scheme: dark)" />
-  <meta name="theme-color" content="#f4f5f8" media="(prefers-color-scheme: light)" />
+  <meta name="theme-color" content="#07090e" />
   <meta name="color-scheme" content="dark light" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="mobile-web-app-capable" content="yes" />
@@ -17,6 +16,13 @@
   <link rel="manifest" href="/manifest.json" />
   <link rel="preconnect" href="https://firestore.googleapis.com" crossorigin />
   <title>Abonelik Takip</title>
+  <script>
+    /* Temayı ilk boyamadan önce uygula: Gündüz / Gece / Sistem */
+    (function(){var p;try{p=localStorage.getItem("theme")}catch(e){}
+      var t=p==="light"||p==="dark"?p:(window.matchMedia&&matchMedia("(prefers-color-scheme: light)").matches?"light":"dark");
+      document.documentElement.dataset.theme=t;
+      document.querySelector('meta[name="theme-color"]').setAttribute("content",t==="light"?"#f4f5f8":"#07090e");})();
+  </script>
 </head>
 <body><div id="root"></div><script type="module" src="/src/main.jsx"></script></body>
 </html>

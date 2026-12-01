@@ -4,7 +4,8 @@ import { CountUp, Spectrum } from "./Spectrum.jsx";
 import {
   Plus, Search, Bell, Download, LayoutGrid, List, CalendarDays, LogIn, LogOut,
   Cloud, CloudOff, Upload, Check, User, ChevronRight, MoreHorizontal, X, RefreshCw, Inbox, CreditCard,
-  Gift, PiggyBank, TrendingUp, Target, Sparkles, Users, Archive, Coins, PauseCircle, Clock3, Repeat, Layers
+  Gift, PiggyBank, TrendingUp, Target, Sparkles, Users, Archive, Coins, PauseCircle, Clock3, Repeat, Layers,
+  Sun, Moon, MonitorSmartphone
 } from "lucide-react";
 import { firebaseReady } from "./config.js";
 import SubscriptionSheet from "./SubscriptionSheet.jsx";
@@ -13,7 +14,8 @@ import {
   monthlyCost as monthlyCostOf, monthlyCostAfterTrial, chargeTry, shareCount, paymentDaysInMonth,
   withPriceHistory, lastPriceChange, savingsOf, isoDate, today, parseDate, readCachedRates, refreshRates
 } from "./billing.js";
-import { Logo, Sheet, detectPlatform } from "./ui.jsx";
+import { Logo, Sheet, Segmented, detectPlatform } from "./ui.jsx";
+import { getThemePref, setThemePref } from "./theme.js";
 // Bildirim kodu (firebase/messaging) ayrı parçada; ilk açılışı hızlandırır
 const loadNotifications = () => import("./notifications");
 const enableNotifications = (...args) => loadNotifications().then(m => m.enableNotifications(...args));
@@ -60,6 +62,8 @@ export default function App(){
   const [syncState,setSyncState]=useState(cache0 ? "syncing" : "local");
   const [sheet,setSheet]=useState({ open:false, editing:null });
   const [menuOpen,setMenuOpen]=useState(false);
+  const [themePref,setThemePrefState]=useState(getThemePref);
+  const changeTheme = (v) => { setThemePref(v); setThemePrefState(v); };
   const [yearOpen,setYearOpen]=useState(false);
   const yearMounted=useRef(false); if(yearOpen) yearMounted.current=true; // ilk açılıştan sonra kapanış animasyonu için takılı kalır
   const [budgetOpen,setBudgetOpen]=useState(false);
@@ -631,6 +635,14 @@ export default function App(){
         ) : firebaseReady && (
           <button className="menuItem" onClick={()=>{ setMenuOpen(false); googleLogin(); }}><LogIn size={20} aria-hidden="true"/><span><strong>Google ile gir</strong><small>Cihazların arasında eşitle, bildirim al</small></span></button>
         )}
+        <p className="menuLabel">Görünüm</p>
+        <div className="menuTheme">
+          <Segmented label="Tema" name="theme" value={themePref} onChange={changeTheme} options={[
+            { value:"light", label:<><Sun size={16} aria-hidden="true"/>Gündüz</> },
+            { value:"dark", label:<><Moon size={16} aria-hidden="true"/>Gece</> },
+            { value:"system", label:<><MonitorSmartphone size={16} aria-hidden="true"/>Sistem</> },
+          ]}/>
+        </div>
         <p className="menuLabel">Planlama</p>
         <button className="menuItem" onClick={()=>{ setMenuOpen(false); setBudgetOpen(true); }}><Target size={20} aria-hidden="true"/><span><strong>Aylık bütçe</strong><small>{budget ? `${money(budget)} · bu ay %${Math.round(budgetPct)}` : "Belirlenmedi"}</small></span></button>
         <button className="menuItem" onClick={()=>{ setMenuOpen(false); setYearOpen(true); }} disabled={!subs.length}><Sparkles size={20} aria-hidden="true"/><span><strong>{year} özetin</strong><small>Yıllık harcama, en büyük kalem, zamlar</small></span></button>
