@@ -1,36 +1,27 @@
 import { useEffect, useRef, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { X } from "lucide-react";
+import { BRANDS } from "./brands.js";
+export { BRANDS };
 
 /* ---------- Abonelik logosu ---------- */
 
-export const platformMap = {
-  netflix:{icon:"N",color:"#e50914",category:"Film/Dizi"}, spotify:{icon:"S",color:"#1db954",category:"Müzik"},
-  icloud:{icon:"iC",color:"#3b82f6",category:"Bulut"}, youtube:{icon:"YT",color:"#ff0033",category:"Video"},
-  disney:{icon:"D+",color:"#113ccf",category:"Film/Dizi"}, adobe:{icon:"A",color:"#fa0f00",category:"Tasarım"},
-  chatgpt:{icon:"AI",color:"#10a37f",category:"Yapay Zeka"}, ps:{icon:"PS",color:"#006fcd",category:"Oyun"},
-  prime:{icon:"P",color:"#00a8e1",category:"Alışveriş"}, amazon:{icon:"P",color:"#00a8e1",category:"Alışveriş"},
-  hepsiburada:{icon:"hb",color:"#ff6000",category:"Alışveriş"}, google:{icon:"G",color:"#4285f4",category:"Bulut"},
-  apple:{icon:"A",color:"#f5f5f7",category:"Apple"}, figma:{icon:"F",color:"#a259ff",category:"Tasarım"},
-  claude:{icon:"C",color:"#d97757",category:"Yapay Zeka"}, gemini:{icon:"G",color:"#4f7cff",category:"Yapay Zeka"},
-  exxen:{icon:"E",color:"#ffcc00",category:"Film/Dizi"}, tabii:{icon:"t",color:"#00a3e0",category:"Film/Dizi"},
-  gain:{icon:"G",color:"#7b2cff",category:"Film/Dizi"}, hbo:{icon:"M",color:"#002be7",category:"Film/Dizi"},
-  xbox:{icon:"X",color:"#107c10",category:"Oyun"},
-  canva:{icon:"C",color:"#00c4cc",category:"Tasarım"}, duolingo:{icon:"D",color:"#58cc02",category:"Eğitim"},
-  notion:{icon:"N",color:"#f5f5f5",category:"Verimlilik"}, microsoft:{icon:"M",color:"#0078d4",category:"Verimlilik"},
-  linkedin:{icon:"in",color:"#0a66c2",category:"Kariyer"}, tidal:{icon:"T",color:"#111111",category:"Müzik"}
-};
+// "İ" → "i̇" gibi Türkçe harf farkları eşleşmeyi bozmasın
+const norm = (s="") => s.toLowerCase().replace(/i̇/g,"i").replace(/ı/g,"i").trim();
+const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+// Her anahtar için kalıp; kısa anahtarlar (tod, gain, ps+) yalnızca ayrı kelime olarak eşleşir
+const MATCHERS = BRANDS.flatMap(b => b.keys.map(k => ({
+  b, len:k.length,
+  re: k.length <= 4 ? new RegExp(`(^|[^a-z0-9])${esc(k)}($|[^a-z0-9])`) : new RegExp(esc(k)),
+}))).sort((a,b)=>b.len-a.len); // en uzun eşleşme kazanır ("hepsiburada" içindeki "ps" PlayStation sanılmasın)
 
-// En uzun eşleşen anahtar kazanır ("hepsiburada" içindeki "ps" PlayStation sanılmasın)
-const platformKeys = Object.keys(platformMap).sort((a,b)=>b.length-a.length);
-export function detectPlatform(name=""){ const lower = name.toLowerCase(); const key = platformKeys.find(k => lower.includes(k)); return key ? platformMap[key] : null; }
+export function findBrand(name=""){ const n = norm(name); if(!n) return null; return MATCHERS.find(m => m.re.test(n))?.b || null; }
+// Eski kullanım: renk ve kategori önerisi
+export function detectPlatform(name=""){ const b = findBrand(name); return b ? { ...b, icon: b.text } : null; }
 
 function isImageIcon(sub){ return sub.iconType === "image" && /^https?:\/\//i.test((sub.customIcon || "").trim()); }
-function iconText(sub){
-  if(sub.iconType === "emoji" && (sub.customIcon || "").trim()) return sub.customIcon.trim();
-  return detectPlatform(sub.name)?.icon || (sub.name || "?").slice(0,2).toUpperCase();
-}
-// Açık renk zeminde koyu yazı (ör. Apple'ın açık grisi), diğerlerinde beyaz
+function letters(sub){ return findBrand(sub.name)?.text || (sub.name || "?").trim().slice(0,2).toUpperCase() || "?"; }
+// Açık renk zeminde koyu yazı (ör. Snapchat sarısı), diğerlerinde beyaz
 export function readableOn(hex="#000"){
   const m = /^#?([0-9a-f]{6})$/i.exec(hex.trim()); if(!m) return "#fff";
   const n = parseInt(m[1],16); const ch = [n>>16, (n>>8)&255, n&255].map(v => { v/=255; return v<=.03928 ? v/12.92 : ((v+.055)/1.055)**2.4; });
@@ -44,22 +35,32 @@ function imageSources(url){
   const https = clean.replace(/^http:\/\//i, "https://");
   return [https, `https://wsrv.nl/?url=${encodeURIComponent(clean)}&w=128&h=128&fit=cover&output=png`];
 }
+const siteIcon = (domain) => `https://www.google.com/s2/favicons?domain=${domain}&sz=128`;
 
+/* Öncelik: kullanıcının emojisi / görseli → hazır marka logosu → sitenin ikonu → harf */
 export function Logo({ sub, size="md" }){
-  const url = isImageIcon(sub) ? sub.customIcon.trim() : "";
+  const emoji = sub.iconType === "emoji" ? (sub.customIcon || "").trim() : "";
+  const brand = sub.iconType === "auto" || !sub.iconType ? findBrand(sub.name) : null;
+  const sources = isImageIcon(sub) ? imageSources(sub.customIcon)
+    : brand && !brand.path && brand.domain ? [siteIcon(brand.domain)] : [];
+  const key = sources.join("|");
   const [attempt,setAttempt] = useState(0);
-  useEffect(()=>{ setAttempt(0); },[url]);
-  const sources = url ? imageSources(url) : [];
-  const image = attempt < sources.length;
-  const color = sub.color || "#64748b";
-  return (
-    <span className={`logo logo-${size}${image ? " logo-image" : ""}`} aria-hidden="true"
-      style={image ? undefined : { background: color, color: readableOn(color) }}>
-      {image
-        ? <img key={sources[attempt]} src={sources[attempt]} alt="" referrerPolicy="no-referrer" loading="lazy" decoding="async" onError={()=>setAttempt(a=>a+1)}/>
-        : <span>{iconText(sub)}</span>}
+  useEffect(()=>{ setAttempt(0); },[key]);
+  const image = !emoji && attempt < sources.length;
+  const color = sub.color || brand?.color || "#64748b";
+
+  if(image) return (
+    <span className={`logo logo-${size} logo-image`} aria-hidden="true">
+      <img key={sources[attempt]} src={sources[attempt]} alt="" referrerPolicy="no-referrer" loading="lazy" decoding="async" onError={()=>setAttempt(a=>a+1)}/>
     </span>
   );
+  if(emoji) return <span className={`logo logo-${size} logo-emoji`} aria-hidden="true" style={{ background:`color-mix(in srgb, ${color} 22%, var(--surface-2))` }}><span>{emoji}</span></span>;
+  if(brand?.path) return (
+    <span className={`logo logo-${size} logo-brand`} aria-hidden="true" style={{ background: brand.color, color: readableOn(brand.color) }}>
+      <svg viewBox="0 0 24 24" fill="currentColor" focusable="false"><path d={brand.path}/></svg>
+    </span>
+  );
+  return <span className={`logo logo-${size}`} aria-hidden="true" style={{ background: color, color: readableOn(color) }}><span>{letters(sub)}</span></span>;
 }
 
 /* ---------- Diyalog / alt sayfa ----------

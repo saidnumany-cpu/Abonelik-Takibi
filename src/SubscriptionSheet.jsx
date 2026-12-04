@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import { Check, Plus, Trash2, Loader2, AlertCircle, Users, Gift, History, TrendingUp, TrendingDown } from "lucide-react";
-import { Sheet, Segmented, Logo, detectPlatform } from "./ui.jsx";
+import { Sheet, Segmented, Logo, detectPlatform, findBrand, BRANDS } from "./ui.jsx";
 import { CYCLES, STATUS, WEEKDAYS_LONG, isoDate, parseDate, today, statusOf } from "./billing.js";
 import { TEMPLATES } from "./templates.js";
 
 const monthNames = ["Ocak","Şubat","Mart","Nisan","Mayıs","Haziran","Temmuz","Ağustos","Eylül","Ekim","Kasım","Aralık"];
 const SWATCHES = ["#2563eb","#7c3aed","#db2777","#e11d48","#ea580c","#ca8a04","#16a34a","#0891b2","#475569"];
-const DEFAULT_CATEGORIES = ["Film/Dizi","Müzik","Video","Bulut","Yapay Zeka","Tasarım","Oyun","Alışveriş","Eğitim","Verimlilik","Dijital"];
+const DEFAULT_CATEGORIES = ["Film/Dizi","Müzik","Video","Bulut","Yapay Zeka","Tasarım","Oyun","Alışveriş","Eğitim","Verimlilik","Sosyal","Güvenlik","Sağlık","Dijital"];
+// Hazır logosu olmayan abonelikler için tek dokunuşla emoji
+const EMOJIS = ["📺","🎬","🎵","🎧","🎮","☁️","🤖","🎨","📚","💪","🏋️","🧘","📰","🛒","🍔","☕","🚗","📱","💡","🔒","🏠","🐶","✈️","⭐"];
 const CUR_SIGN = { TRY:"₺", USD:"$", EUR:"€" };
 
 const isoWeekdayToday = () => (new Date().getDay()+6)%7+1;
@@ -41,6 +43,7 @@ export default function SubscriptionSheet({ open, editing, onClose, onSave, onDe
   const [saving,setSaving] = useState(false);
   const [confirmDelete,setConfirmDelete] = useState(false);
   const formRef = useRef(null);
+  const looksRef = useRef(null);
 
   useEffect(() => {
     if(!open) return;
@@ -57,6 +60,12 @@ export default function SubscriptionSheet({ open, editing, onClose, onSave, onDe
   }, [open, editing]);
 
   const set = (patch) => { setForm(f => ({ ...f, ...patch })); setErrors(e => { const n = { ...e }; Object.keys(patch).forEach(k => delete n[k]); return n; }); };
+
+  // "Görünüm" bölümünü açıp istenen ikon türüne geçer
+  function chooseIcon(type){
+    set({ iconType:type, customIcon:"" });
+    const d = looksRef.current; if(d){ d.open = true; setTimeout(() => { d.scrollIntoView({ block:"nearest", behavior:"smooth" }); if(type==="image") d.querySelector('[name="customIcon"]')?.focus(); }, 30); }
+  }
 
   function handleName(value){
     const p = detectPlatform(value);
@@ -107,6 +116,8 @@ export default function SubscriptionSheet({ open, editing, onClose, onSave, onDe
   const history = Array.isArray(editing?.priceHistory) ? editing.priceHistory : [];
   const needsMonth = form.cycle === "yearly" || form.cycle === "quarterly" || form.cycle === "semiannual";
   const showTemplates = !editing && !form.name.trim();
+  const brand = findBrand(form.name);
+  const noLogo = form.name.trim().length >= 2 && !brand && form.iconType === "auto";
 
   const footer = confirmDelete ? (
     <div className="confirmRow" role="alert">
@@ -138,8 +149,17 @@ export default function SubscriptionSheet({ open, editing, onClose, onSave, onDe
           <Logo sub={preview} size="lg"/>
           <label className="field grow">
             <span className="fieldLabel">Platform</span>
-            <input name="name" className="input" placeholder="Örn: Netflix" autoComplete="off" value={form.name} onChange={e=>handleName(e.target.value)} {...err("name")}/>
+            <input name="name" className="input" placeholder="Örn: Netflix" autoComplete="off" list="brand-list" value={form.name} onChange={e=>handleName(e.target.value)} {...err("name")}/>
+            <datalist id="brand-list">{BRANDS.map(b => <option key={b.title} value={b.title}/>)}</datalist>
             <Msg k="name"/>
+            {noLogo && (
+              <p className="logoNudge">
+                <span>Bu servisin hazır logosu yok.</span>
+                <button type="button" className="linkBtn" onClick={()=>chooseIcon("emoji")}>Emoji seç</button>
+                <span aria-hidden="true">·</span>
+                <button type="button" className="linkBtn" onClick={()=>chooseIcon("image")}>Görsel linki ekle</button>
+              </p>
+            )}
           </label>
         </div>
 
@@ -279,15 +299,29 @@ export default function SubscriptionSheet({ open, editing, onClose, onSave, onDe
           </details>
         )}
 
-        <details className="moreOptions" open={form.iconType !== "auto" || undefined}>
+        <details ref={looksRef} className="moreOptions" open={form.iconType !== "auto" || undefined}>
           <summary>Görünüm <span>ikon ve renk</span></summary>
           <div className="formStack">
             <Segmented label="İkon" name="iconType" value={form.iconType} onChange={v=>set({iconType:v, customIcon: v==="auto" ? "" : form.customIcon})}
-              options={[{value:"auto",label:"Otomatik"},{value:"emoji",label:"Emoji"},{value:"image",label:"Görsel"}]}/>
-            {form.iconType !== "auto" && (
+              options={[{value:"auto",label:"Logo"},{value:"emoji",label:"Emoji"},{value:"image",label:"Görsel"}]}/>
+            {form.iconType === "auto" && (
+              <p className="fieldHint">{brand ? `${brand.title} logosu otomatik kullanılıyor.` : "Adı tanınan servislerin logosu otomatik gelir. Bu isim için hazır logo yok; emoji ya da görsel seçebilirsin."}</p>
+            )}
+            {form.iconType === "emoji" && (
+              <fieldset className="field">
+                <legend className="fieldLabel">Emoji</legend>
+                <div className="emojiGrid">
+                  {EMOJIS.map(em => (
+                    <button key={em} type="button" className={form.customIcon.trim()===em ? "emojiBtn isOn" : "emojiBtn"} aria-pressed={form.customIcon.trim()===em} onClick={()=>set({customIcon:em})}>{em}</button>
+                  ))}
+                </div>
+                <input name="customIcon" className="input" placeholder="Ya da klavyeden bir emoji yaz" aria-label="Başka bir emoji" maxLength={8} value={EMOJIS.includes(form.customIcon.trim()) ? "" : form.customIcon} onChange={e=>set({customIcon:e.target.value})}/>
+              </fieldset>
+            )}
+            {form.iconType === "image" && (
               <label className="field">
-                <span className="fieldLabel">{form.iconType === "image" ? "Görsel adresi" : "Emoji"}</span>
-                <input name="customIcon" className="input" inputMode={form.iconType==="image" ? "url" : "text"} placeholder={form.iconType==="emoji" ? "Örn: 🎵" : "https://…/logo.png"} value={form.customIcon} onChange={e=>set({customIcon:e.target.value})} {...err("customIcon")}/>
+                <span className="fieldLabel">Görsel adresi</span>
+                <input name="customIcon" className="input" inputMode="url" placeholder="https://…/logo.png" value={form.customIcon} onChange={e=>set({customIcon:e.target.value})} {...err("customIcon")}/>
                 <Msg k="customIcon"/>
               </label>
             )}
