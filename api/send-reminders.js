@@ -238,14 +238,14 @@ module.exports = async function handler(req, res) {
             data: {
               title,
               body,
-              url: "/",
+              url: "/abonelik-takibi/",
             },
             webpush: {
               notification: {
                 title,
                 body,
-                icon: "/icon-192.png",
-                badge: "/badge-96.png",
+                icon: "/abonelik-takibi/icon-192.png",
+                badge: "/abonelik-takibi/badge-96.png",
                 tag: "abonelik-takip-reminder",
                 renotify: "true",
                 requireInteraction: "true",

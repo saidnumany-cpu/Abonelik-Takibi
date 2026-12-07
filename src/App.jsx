@@ -573,7 +573,7 @@ export default function App(){
     <div className="app">
       <header className="topbar">
         <div className="topbarInner">
-          <div className="brand"><img src="/icon.svg" alt="" width="32" height="32"/><span>Abonelik Takip</span></div>
+          <div className="brand"><img src={`${import.meta.env.BASE_URL}icon.svg`} alt="" width="32" height="32"/><span>Abonelik Takip</span></div>
           <nav className="tabs tabsTop" aria-label="Bölümler">
             {VIEWS.map(({id,label,Icon}) => (
               <a key={id} href={`#${id}`} className={view===id ? "tab isOn" : "tab"} aria-current={view===id ? "page" : undefined}

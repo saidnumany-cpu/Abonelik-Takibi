@@ -41,7 +41,7 @@ Vercel Cron bu değeri hatırlatma isteğine otomatik ekler; böylece `/api/send
 adresini başkası çağıramaz. `/api/test-notification` da sadece bu değerle çalışır:
 
 ```bash
-curl -H "Authorization: Bearer CRON_SECRET_DEGERI" https://abonelik-takibi.vercel.app/api/test-notification
+curl -H "Authorization: Bearer CRON_SECRET_DEGERI" https://voidbysaid.studio/abonelik-takibi/api/test-notification
 ```
 
 Sonra Deploy.

@@ -19,7 +19,7 @@ function initFirebaseAdmin() {
 }
 
 // Test bildirimi tüm kullanıcılara gider, bu yüzden sadece CRON_SECRET ile çağrılabilir:
-// curl -H "Authorization: Bearer <CRON_SECRET>" https://abonelik-takibi.vercel.app/api/test-notification
+// curl -H "Authorization: Bearer <CRON_SECRET>" https://voidbysaid.studio/abonelik-takibi/api/test-notification
 module.exports = async function handler(req, res) {
   if (!process.env.CRON_SECRET || req.headers.authorization !== `Bearer ${process.env.CRON_SECRET}`) {
     return res.status(401).json({ ok: false, error: "Yetkisiz" });
@@ -69,14 +69,14 @@ module.exports = async function handler(req, res) {
             data: {
               title: "Test bildirimi",
               body: "Abonelik Takip bildirim sistemi çalışıyor.",
-              url: "/",
+              url: "/abonelik-takibi/",
             },
             webpush: {
               notification: {
                 title: "Test bildirimi",
                 body: "Abonelik Takip bildirim sistemi çalışıyor.",
-                icon: "/icon-192.png",
-                badge: "/badge-96.png",
+                icon: "/abonelik-takibi/icon-192.png",
+                badge: "/abonelik-takibi/badge-96.png",
               },
             },
           })

@@ -53,7 +53,7 @@ export async function enableNotifications(user, { silent = false } = {}) {
     }
 
     // main.jsx ile aynı service worker; iki farklı dosya aynı kapsamda birbirini eziyordu
-    await navigator.serviceWorker.register("/sw.js");
+    await navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`, { scope: import.meta.env.BASE_URL });
     const registration = await navigator.serviceWorker.ready;
 
     const token = await getToken(messaging, {

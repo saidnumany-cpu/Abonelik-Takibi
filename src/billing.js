@@ -180,7 +180,7 @@ export async function refreshRates({ force = false } = {}){
   const cached = readCachedRates();
   if(!force && cached.fetchedAt && Date.now() - cached.fetchedAt < RATES_MAX_AGE) return cached;
   const attempts = [
-    async () => { const r = await fetchJson("/api/rates"); return { USD:r.USD, EUR:r.EUR, date:r.date, source:r.source }; },
+    async () => { const r = await fetchJson(`${import.meta.env.BASE_URL}api/rates`); return { USD:r.USD, EUR:r.EUR, date:r.date, source:r.source }; },
     async () => { const r = await fetchJson("https://api.frankfurter.dev/v1/latest?base=TRY&symbols=USD,EUR"); return { USD:1/r.rates.USD, EUR:1/r.rates.EUR, date:r.date, source:"ECB" }; },
   ];
   for(const attempt of attempts){
