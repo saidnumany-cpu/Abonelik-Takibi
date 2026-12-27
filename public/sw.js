@@ -107,8 +107,11 @@ self.addEventListener("notificationclick", (event) => {
 
   event.waitUntil(
     self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((clientsArr) => {
+      // Aynı alan adındaki portfolyo sekmesini değil, yalnızca bu uygulamanın sekmesini öne getir
       for (const client of clientsArr) {
-        if ("focus" in client) return client.focus();
+        const path = new URL(client.url).pathname;
+        const isApp = path.startsWith(BASE) || path + "/" === BASE;
+        if (isApp && "focus" in client) return client.focus();
       }
 
       if (self.clients.openWindow) {

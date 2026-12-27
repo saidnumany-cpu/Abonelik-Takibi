@@ -64,7 +64,7 @@ export default function YearSummary({ open, onClose, subs, toTry, year }){
               <span className="wEyebrow"><Crown size={14} aria-hidden="true"/> En büyük kalem</span>
               <div className="wTop">
                 <Logo sub={top.s} size="lg"/>
-                <div><strong>{top.s.name}</strong><span className="num">{tl(top.total)} · toplamın %{Math.round(top.total / data.total * 100)}'i</span></div>
+                <div><strong>{top.s.name}</strong><span className="num">{tl(top.total)} · payı %{Math.round(top.total / data.total * 100)}</span></div>
               </div>
               <ol className="wRank">
                 {data.rows.slice(1, 5).map((r,i) => (

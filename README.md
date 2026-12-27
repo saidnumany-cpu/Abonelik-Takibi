@@ -53,6 +53,9 @@ Sonra Deploy.
 - Duraklat / iptal et: arşive alınır, iptallerden aylık ve toplam tasarruf Özet'te görünür.
 - Fiyat geçmişi: fiyat değişince eski fiyat kaydedilir, son 12 aydaki zamlar listelenir.
 - Paylaşılan abonelik: kişi sayısı girilince tüm toplamlar senin payınla hesaplanır.
+- Başlangıç tarihi: bu tarihten önceki ödemeler toplamlara, takvime ve yıllık özete girmez.
+- Örnek veriler: boş ekranda "Örnek verilerle dene"; yalnızca cihazda tutulur, tek dokunuşla silinir.
+- Çevrimdışı kayıt: girişliyken internet yoksa değişiklik cihazda bekler, bağlantı gelince eşitlenir.
 - Aylık bütçe: girişliyken hesapla eşitlenir, aşılınca uyarı verir.
 - Yıllık özet ekranı (paylaşılabilir).
 - Hızlı ekleme şablonları (tutar bilerek boş gelir).

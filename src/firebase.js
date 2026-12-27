@@ -1,6 +1,6 @@
 import { initializeApp } from "firebase/app";
 import { getAuth, GoogleAuthProvider } from "firebase/auth";
-import { getFirestore } from "firebase/firestore";
+import { initializeFirestore, persistentLocalCache, persistentMultipleTabManager } from "firebase/firestore";
 
 const firebaseConfig = {
   apiKey: import.meta.env.VITE_FIREBASE_API_KEY,
@@ -15,7 +15,10 @@ export const firebaseReady = Boolean(firebaseConfig.apiKey && firebaseConfig.pro
 
 export const app = firebaseReady ? initializeApp(firebaseConfig) : null;
 export const auth = firebaseReady ? getAuth(app) : null;
-export const db = firebaseReady ? getFirestore(app) : null;
+// Kalıcı önbellek: çevrimdışı yapılan değişiklikler uygulama kapansa da kaybolmaz, bağlantı gelince gönderilir
+export const db = firebaseReady
+  ? initializeFirestore(app, { localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }) })
+  : null;
 export const googleProvider = new GoogleAuthProvider();
 
 export const getFirebaseMessaging = async () => {

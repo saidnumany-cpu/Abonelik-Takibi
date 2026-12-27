@@ -4,16 +4,17 @@ import { CountUp, Spectrum } from "./Spectrum.jsx";
 import {
   Plus, Search, Bell, Download, LayoutGrid, List, CalendarDays, LogIn, LogOut,
   Cloud, CloudOff, Upload, Check, User, ChevronRight, MoreHorizontal, X, RefreshCw, Inbox, CreditCard,
-  Gift, PiggyBank, TrendingUp, Target, Sparkles, Users, Archive, Coins, PauseCircle, Clock3, Repeat, Layers,
+  Gift, PiggyBank, TrendingUp, Target, Sparkles, Users, Archive, Coins, PauseCircle, Clock3, AlertCircle, FlaskConical, Trash2, Repeat, Layers,
   Sun, Moon, MonitorSmartphone
 } from "lucide-react";
 import { firebaseReady } from "./config.js";
 import SubscriptionSheet from "./SubscriptionSheet.jsx";
 import {
   nextPaymentDate, daysUntil as daysUntilSub, cycleLabel, isActive, statusOf, inTrial, trialDaysLeft,
-  monthlyCost as monthlyCostOf, monthlyCostAfterTrial, chargeTry, shareCount, paymentDaysInMonth,
+  monthlyCost as monthlyCostOf, monthlyCostAfterTrial, chargeTry, chargeOn, parsePrice, priceInput, shareCount, paymentDaysInMonth,
   withPriceHistory, lastPriceChange, savingsOf, isoDate, today, parseDate, readCachedRates, refreshRates
 } from "./billing.js";
+import { demoSubs } from "./demo.js";
 import { Logo, Sheet, Segmented, detectPlatform } from "./ui.jsx";
 import { getThemePref, setThemePref, resolveTheme } from "./theme.js";
 // Bildirim kodu (firebase/messaging) ayrı parçada; ilk açılışı hızlandırır
@@ -38,6 +39,22 @@ function money(v){ return v.toLocaleString("tr-TR",{minimumFractionDigits:2,maxi
 function moneyParts(v){ const [int,dec] = v.toLocaleString("tr-TR",{minimumFractionDigits:2,maximumFractionDigits:2}).split(","); return { int, dec }; }
 function priceLabel(s){ return s.currency==="TRY" ? money(Number(s.price)) : `${Number(s.price).toLocaleString("tr-TR",{maximumFractionDigits:2})} ${s.currency==="USD"?"$":"€"}`; }
 function shortDate(sub){ const d = nextPaymentDate(sub); return d ? d.toLocaleDateString("tr-TR",{day:"numeric",month:"long"}) : "—"; }
+const dueText = (days) => days === 0 ? "bugün ödenecek" : days === 1 ? "yarın ödenecek" : Number.isFinite(days) ? `${days} gün sonra ödenecek` : "ödeme tarihi yok";
+const LOGIN_ERRORS = {
+  "auth/popup-blocked":"Tarayıcı giriş penceresini engelledi. İzin verip tekrar dene.",
+  "auth/network-request-failed":"İnternet bağlantısı yok. Bağlanınca tekrar dene.",
+  "auth/unauthorized-domain":"Bu adres giriş için yetkili değil.",
+};
+// Firestore yazmaları sunucu onayını bekler; çevrimdışıyken bu hiç gelmez.
+// Kısa süre bekle, onay gelmezse "queued" dön: kayıt cihazda duruyor, bağlantı gelince gönderilir.
+function settleWrite(write, onLateError){
+  let late = false;
+  write.catch(() => { if(late) onLateError(); });
+  return Promise.race([
+    write.then(() => "saved"),
+    new Promise(resolve => setTimeout(() => { late = true; resolve("queued"); }, navigator.onLine ? 4000 : 300)),
+  ]);
+}
 function dayLabel(days){ return days === 0 ? "Bugün" : days === 1 ? "Yarın" : `${days} gün`; }
 
 const VIEWS = [
@@ -70,14 +87,24 @@ export default function App(){
   const yearMounted=useRef(false); if(yearOpen) yearMounted.current=true; // ilk açılıştan sonra kapanış animasyonu için takılı kalır
   const [budgetOpen,setBudgetOpen]=useState(false);
   const [view,setViewState]=useState(viewFromHash);
-  const [toast,setToast]=useState("");
+  const [toast,setToast]=useState(null);
+  const [pendingImport,setPendingImport]=useState(null);
+  const [dayKey,setDayKey]=useState(() => isoDate(today()));
   const [rates,setRates]=useState(readCachedRates);
   const [budget,setBudget]=useState(() => Number(localStorage.getItem(BUDGET_KEY)) || 0);
   const toastTimer=useRef(null);
   const importRef=useRef(null);
 
-  // Kurlar: önbellekteki değerle hemen aç, arka planda güncelle
-  useEffect(() => { refreshRates().then(setRates); }, []);
+  // Kurlar: önbellekteki değerle hemen aç, arka planda güncelle (gün değişince de)
+  useEffect(() => { refreshRates().then(setRates); }, [dayKey]);
+  // Uygulama açık kalırken gün değişirse "Bugün / Yarın" ve toplamlar yenilensin
+  useEffect(() => {
+    const check = () => setDayKey(isoDate(today()));
+    const timer = setInterval(check, 30000);
+    document.addEventListener("visibilitychange", check);
+    window.addEventListener("focus", check);
+    return () => { clearInterval(timer); document.removeEventListener("visibilitychange", check); window.removeEventListener("focus", check); };
+  }, []);
   const toTry = useCallback((price,currency) => Number(price || 0) * (rates[currency || "TRY"] || 1), [rates]);
 
   // Sekmeler adres çubuğuna yazılır; tarayıcının geri tuşu beklendiği gibi çalışır
@@ -117,9 +144,13 @@ export default function App(){
     setSyncState("syncing");
     const ref = fb.collection(fb.db, "users", user.uid, "subscriptions");
     const { uid, displayName, email, photoURL } = user;
-    return fb.onSnapshot(ref, snap => {
+    return fb.onSnapshot(ref, { includeMetadataChanges:true }, snap => {
+      const { fromCache, hasPendingWrites } = snap.metadata;
+      setSyncState(!fromCache && !hasPendingWrites ? "cloud" : navigator.onLine ? "syncing" : "offline");
+      // Çevrimdışı açılışta boş önbellek, cihazdaki son listeyi silmesin
+      if(fromCache && snap.empty && !hasPendingWrites && !navigator.onLine) return;
       const list = snap.docs.map(d => ({ id:d.id, ...d.data() }));
-      setSubs(list); setSyncState("cloud");
+      setSubs(list);
       try { localStorage.setItem(CLOUD_CACHE, JSON.stringify({ user:{ uid, displayName, email, photoURL }, subs:list })); } catch {}
     }, () => setSyncState("error"));
   }, [user?.uid, fb]);
@@ -130,22 +161,43 @@ export default function App(){
     return fb.onSnapshot(fb.doc(fb.db, "users", user.uid), snap => { const b = Number(snap.data()?.monthlyBudget); if(b >= 0) setBudget(b || 0); }, () => {});
   }, [user?.uid, fb]);
 
-  function showToast(message){ clearTimeout(toastTimer.current); setToast(message); toastTimer.current=setTimeout(() => setToast(""), 2600); }
-  async function googleLogin(){ const c = fb || await getCloud(); if(c) await c.signInWithPopup(c.auth, c.googleProvider).catch(()=>{}); }
-  async function logout(){ setMenuOpen(false); const c = fb || await getCloud(); if(c) await c.signOut(c.auth); }
+  function showToast(message, isError = false){ clearTimeout(toastTimer.current); setToast({ message, isError }); toastTimer.current=setTimeout(() => setToast(null), isError ? 5000 : 2600); }
+  const lateError = () => showToast("Son değişiklik buluta kaydedilemedi. Tekrar dene.", true);
+  const savedText = (result, text) => result === "queued" ? `${text}. İnternet gelince eşitlenecek` : text;
+  async function googleLogin(){
+    const c = fb || await getCloud().catch(() => null); if(!c) return;
+    try{ await c.signInWithPopup(c.auth, c.googleProvider); }
+    catch(e){
+      if(e?.code === "auth/popup-closed-by-user" || e?.code === "auth/cancelled-popup-request") return;
+      showToast(LOGIN_ERRORS[e?.code] || "Giriş yapılamadı. Tekrar dene.", true);
+    }
+  }
+  async function logout(){
+    setMenuOpen(false);
+    const c = fb || await getCloud(); if(!c) return;
+    // Bekleyen değişiklikler gönderildiyse cihazdaki Firestore kopyasını sil; gönderilemediyse sonraki girişe kalsın
+    const flushed = await Promise.race([c.waitForPendingWrites(c.db).then(() => true, () => false), new Promise(r => setTimeout(() => r(false), 3000))]);
+    await c.signOut(c.auth);
+    if(!flushed) return;
+    try{ await c.terminate(c.db); await c.clearIndexedDbPersistence(c.db); }catch{}
+    location.reload();
+  }
 
   async function saveBudget(value){
     const v = Math.max(0, Number(value) || 0);
     setBudget(v);
     localStorage.setItem(BUDGET_KEY, String(v));
-    if(user){ const c = await getCloud(); if(c) await c.setDoc(c.doc(c.db, "users", user.uid), { monthlyBudget: v }, { merge:true }).catch(()=>{}); }
+    let result = "saved";
+    try{ if(user){ const c = await getCloud(); if(c) result = await settleWrite(c.setDoc(c.doc(c.db, "users", user.uid), { monthlyBudget: v }, { merge:true }), lateError); } }
+    catch{ setBudgetOpen(false); showToast("Bütçe buluta kaydedilemedi. Tekrar dene.", true); return; }
     setBudgetOpen(false);
-    showToast(v ? "Bütçe kaydedildi" : "Bütçe kaldırıldı");
+    showToast(savedText(result, v ? "Bütçe kaydedildi" : "Bütçe kaldırıldı"));
   }
 
   async function persistSub(sub){
-    if(user){ const c = await getCloud(); await c.setDoc(c.doc(c.db,"users",user.uid,"subscriptions",sub.id), {...sub, updatedAt: c.serverTimestamp()}); }
-    else setSubs(current => current.some(item => item.id === sub.id) ? current.map(item => item.id === sub.id ? sub : item) : [...current, sub]);
+    if(user){ const c = await getCloud(); return settleWrite(c.setDoc(c.doc(c.db,"users",user.uid,"subscriptions",sub.id), {...sub, updatedAt: c.serverTimestamp()}), lateError); }
+    setSubs(current => current.some(item => item.id === sub.id) ? current.map(item => item.id === sub.id ? sub : item) : [...current, sub]);
+    return "saved";
   }
 
   async function saveSub(form){
@@ -159,7 +211,7 @@ export default function App(){
       ...rest,
       id: prev?.id || crypto.randomUUID(),
       name: form.name.trim(),
-      price: Number(form.price),
+      price: parsePrice(form.price),
       cycle: form.cycle || "monthly",
       paymentDay: form.cycle === "weekly" ? Number(form.paymentDay || 1) : Number(form.paymentDay),
       paymentMonth: Number(form.paymentMonth || new Date().getMonth()+1),
@@ -172,32 +224,33 @@ export default function App(){
       trialEnd: hasTrial ? form.trialEnd : "",
       shares: Math.max(1, Math.round(Number(form.shares) || 1)),
       status,
-      startDate: prev?.startDate || (prev ? "" : todayIso),
+      startDate: form.startDate || "",
       cancelledAt: status === "cancelled" ? (prevStatus === "cancelled" && prev?.cancelledAt ? prev.cancelledAt : todayIso) : "",
       pausedAt: status === "paused" ? (prevStatus === "paused" && prev?.pausedAt ? prev.pausedAt : todayIso) : "",
     };
     sub.priceHistory = withPriceHistory(sub, prev);
     delete sub.updatedAt;
-    await persistSub(sub);
+    const result = await persistSub(sub);
     setSheet({ open:false, editing:null });
     const hike = prev && sub.priceHistory.length > (prev.priceHistory?.length || 1) ? lastPriceChange(sub) : null;
-    showToast(
+    showToast(savedText(result,
       !prev ? "Abonelik eklendi"
       : status !== prevStatus ? (status === "cancelled" ? `${sub.name} iptal edildi olarak işaretlendi` : status === "paused" ? `${sub.name} duraklatıldı` : `${sub.name} yeniden aktif`)
       : hike ? `Fiyat değişimi kaydedildi (${hike.pct > 0 ? "+" : ""}%${Math.round(hike.pct)})`
       : "Abonelik güncellendi"
-    );
+    ));
   }
   async function removeSub(sub){
-    if(user){ const c = await getCloud(); await c.deleteDoc(c.doc(c.db,"users",user.uid,"subscriptions",sub.id)); } else setSubs(current=>current.filter(s=>s.id!==sub.id));
+    let result = "saved";
+    if(user){ const c = await getCloud(); result = await settleWrite(c.deleteDoc(c.doc(c.db,"users",user.uid,"subscriptions",sub.id)), lateError); } else setSubs(current=>current.filter(s=>s.id!==sub.id));
     setSheet({ open:false, editing:null });
-    showToast(`${sub.name} silindi`);
+    showToast(savedText(result, `${sub.name} silindi`));
   }
   const openNew = () => setSheet({ open:true, editing:null });
   const openEdit = (sub) => setSheet({ open:true, editing:sub });
 
-  const active=useMemo(()=>subs.filter(isActive),[subs]);
-  const archived=useMemo(()=>subs.filter(s=>!isActive(s)),[subs]);
+  const active=useMemo(()=>subs.filter(isActive),[subs,dayKey]);
+  const archived=useMemo(()=>subs.filter(s=>!isActive(s)),[subs,dayKey]);
   const daysMap=useMemo(()=>new Map(active.map(s=>[s.id,daysUntilSub(s)])),[active]);
   const daysOf=s=>daysMap.get(s.id) ?? daysUntilSub(s);
   const monthlyCost=s=>monthlyCostOf(s,toTry);
@@ -205,14 +258,20 @@ export default function App(){
   const pendingLocal=useMemo(()=>{
     if(!user || syncState!=="cloud") return [];
     const cloudIds=new Set(subs.map(s=>s.id));
-    return readLocalSubs().filter(l=>l && l.id && l.name && !cloudIds.has(l.id));
+    return readLocalSubs().filter(l=>l && l.id && l.name && !l.demo && !cloudIds.has(l.id));
   },[user,subs,syncState]);
   async function migrateLocal(){
     if(!user || !pendingLocal.length) return;
     const c = await getCloud(); if(!c) return;
-    await Promise.all(pendingLocal.map(sub=>c.setDoc(c.doc(c.db,"users",user.uid,"subscriptions",sub.id), {...sub, updatedAt:c.serverTimestamp()})));
-    showToast(`${pendingLocal.length} kayıt buluta aktarıldı`);
+    try{
+      const result = await settleWrite(Promise.all(pendingLocal.map(sub=>c.setDoc(c.doc(c.db,"users",user.uid,"subscriptions",sub.id), {...sub, updatedAt:c.serverTimestamp()}))), lateError);
+      showToast(savedText(result, `${pendingLocal.length} kayıt buluta aktarıldı`));
+    }catch{ showToast("Kayıtlar aktarılamadı. Tekrar dene.", true); }
   }
+  // Örnek veriler: yalnızca bu cihazda, giriş yapılmamışken
+  const demoCount = user ? 0 : subs.filter(s=>s.demo).length;
+  function loadDemo(){ setSubs(demoSubs()); showToast("Örnek veriler yüklendi"); }
+  function clearDemo(){ setSubs(current=>current.filter(s=>!s.demo)); clearFilters(); showToast("Örnek veriler silindi"); }
 
   const categories=useMemo(()=>[...new Set(subs.map(s=>s.category).filter(Boolean))],[subs]);
   const cards=useMemo(()=>[...new Set(subs.map(s=>s.card||"Belirtilmedi"))],[subs]);
@@ -244,11 +303,11 @@ export default function App(){
   const flow=useMemo(()=>{
     const now=new Date(); const y=now.getFullYear(); const m0=now.getMonth(); const todayNum=now.getDate();
     const dim=new Date(y, m0+1, 0).getDate();
-    const items=subs.flatMap(s=>paymentDaysInMonth(s,y,m0).map(day=>({ s, day, amount:chargeTry(s,toTry) }))).sort((a,b)=>a.day-b.day);
+    const items=subs.flatMap(s=>paymentDaysInMonth(s,y,m0).map(day=>({ s, day, amount:chargeOn(s,new Date(y,m0,day),toTry) }))).sort((a,b)=>a.day-b.day);
     const done=items.filter(i=>i.day<todayNum);
     return { items, today:todayNum, dim, monthName:now.toLocaleDateString("tr-TR",{month:"long"}).replace(/^./,c=>c.toLocaleUpperCase("tr")),
       total:items.reduce((t,i)=>t+i.amount,0), doneCount:done.length, paid:done.reduce((t,i)=>t+i.amount,0), left:items.filter(i=>i.day>=todayNum).reduce((t,i)=>t+i.amount,0) };
-  },[subs,toTry]);
+  },[subs,toTry,dayKey]);
   const thisMonthTotal=flow.total;
   const cardTotals=useMemo(()=>{ const map={}; active.forEach(s=>{ const k=s.card||"Belirtilmedi"; (map[k] ||= { total:0, count:0 }); map[k].total+=monthlyCost(s); map[k].count++; }); return Object.entries(map).sort((a,b)=>b[1].total-a[1].total); },[active,toTry]);
   const filteredMonthly=useMemo(()=>filtered.reduce((t,s)=>t+monthlyCost(s),0),[filtered,toTry]);
@@ -264,9 +323,10 @@ export default function App(){
 
   function download(blob,name){ const url=URL.createObjectURL(blob); const a=document.createElement("a"); a.href=url; a.download=name; a.click(); URL.revokeObjectURL(url); }
   function exportCsv(){
-    const rows=[["Platform","Tutar","Para Birimi","Periyot","Ödeme Günü","Ödeme Ayı","Haftanın Günü","Kategori","Kart","Durum","Deneme Bitişi","Kişi Sayısı","Senin Payın (TL)","Aylık Maliyet (TL)","İkon Tipi","İkon"],
-      ...subs.map(s=>[s.name,s.price,s.currency,s.cycle,s.cycle==="weekly"?"":s.paymentDay,s.paymentMonth||"",s.cycle==="weekly"?s.paymentWeekday:"",s.category,s.card,statusOf(s),s.trialEnd||"",shareCount(s),chargeTry(s,toTry).toFixed(2),monthlyCostAfterTrial(s,toTry).toFixed(2),s.iconType||"auto",s.customIcon||""])];
-    const csv=rows.map(r=>r.map(c=>`"${String(c).replaceAll('"','""')}"`).join(",")).join("\n");
+    const rows=[["Platform","Tutar","Para Birimi","Periyot","Ödeme Günü","Ödeme Ayı","Haftanın Günü","Kategori","Kart","Durum","Deneme Bitişi","Başlangıç","Kişi Sayısı","Senin Payın (TL)","Aylık Maliyet (TL)","İkon Tipi","İkon"],
+      ...subs.map(s=>[s.name,priceInput(s.price),s.currency,s.cycle,s.cycle==="weekly"?"":s.paymentDay,s.paymentMonth||"",s.cycle==="weekly"?s.paymentWeekday:"",s.category,s.card,statusOf(s),s.trialEnd||"",s.startDate||"",shareCount(s),chargeTry(s,toTry).toFixed(2).replace(".",","),monthlyCostAfterTrial(s,toTry).toFixed(2).replace(".",","),s.iconType||"auto",s.customIcon||""])];
+    // Türkçe Excel ve Numbers sütun ayracı olarak noktalı virgül, ondalık için virgül bekler
+    const csv=rows.map(r=>r.map(c=>`"${String(c).replaceAll('"','""')}"`).join(";")).join("\r\n");
     download(new Blob(["﻿"+csv],{type:"text/csv;charset=utf-8"}),"abonelikler.csv"); showToast("CSV indirildi");
   }
   function exportJson(){ download(new Blob([JSON.stringify(subs,null,2)],{type:"application/json"}),"abonelikler-yedek.json"); showToast("Yedek indirildi"); }
@@ -276,21 +336,35 @@ export default function App(){
     reader.onload=async()=>{
       try{
         const parsed=JSON.parse(reader.result);
-        if(!Array.isArray(parsed)){ showToast("Yedek okunamadı"); return; }
-        const arr=parsed.filter(s=>s && s.name).map(s=>({...s, id:s.id||crypto.randomUUID()}));
-        const c = user ? await getCloud() : null;
-        if(c) await Promise.all(arr.map(s=>c.setDoc(c.doc(c.db,"users",user.uid,"subscriptions",s.id), s)));
-        else setSubs(arr);
-        setMenuOpen(false); showToast(`${arr.length} kayıt içe aktarıldı`);
-      }catch{ showToast("Yedek okunamadı"); }
+        if(!Array.isArray(parsed)){ showToast("Yedek okunamadı", true); return; }
+        const arr=parsed.filter(s=>s && s.name && Number.isFinite(Number(s.price))).map(({updatedAt,...s})=>({...s, id:String(s.id||crypto.randomUUID()), price:Number(s.price)}));
+        if(!arr.length){ showToast("Bu dosyada abonelik bulunamadı", true); return; }
+        setMenuOpen(false);
+        // Kayıt varken önce sor: hiçbir şey habersiz silinmesin
+        if(subs.some(s=>!s.demo)) setPendingImport(arr); else await applyImport(arr, "merge");
+      }catch{ showToast("Yedek okunamadı", true); }
       finally{ input.value=""; }
     };
     reader.readAsText(file);
   }
 
+  async function applyImport(arr, mode){
+    setPendingImport(null);
+    try{
+      let result = "saved";
+      if(user){
+        const c = await getCloud();
+        result = await settleWrite(Promise.all(arr.map(s=>c.setDoc(c.doc(c.db,"users",user.uid,"subscriptions",s.id), {...s, updatedAt:c.serverTimestamp()}))), lateError);
+      }else if(mode==="replace") setSubs(arr);
+      else setSubs(current=>{ const ids=new Set(arr.map(s=>s.id)); return [...current.filter(s=>!s.demo && !ids.has(s.id)), ...arr]; });
+      showToast(savedText(result, `${arr.length} kayıt içe aktarıldı`));
+    }catch{ showToast("Yedek yüklenemedi. Tekrar dene.", true); }
+  }
+
   const sync = user
     ? syncState==="cloud" ? { Icon:Cloud, label:"Senkronize", tone:"ok" }
       : syncState==="error" ? { Icon:CloudOff, label:"Bağlantı hatası", tone:"err" }
+      : syncState==="offline" ? { Icon:CloudOff, label:"Çevrimdışı", tone:"local" }
       : { Icon:RefreshCw, label:"Eşitleniyor", tone:"busy" }
     : { Icon:CloudOff, label:"Bu cihazda", tone:"local" };
   const total = moneyParts(monthlyTotal);
@@ -324,6 +398,14 @@ export default function App(){
         </dl>
         {spectrum.length>0 && <Spectrum items={spectrum} total={monthlyTotal} onPick={openEdit}/>}
       </section>
+
+      {demoCount>0 && (
+        <div className="banner" role="status">
+          <FlaskConical size={20} aria-hidden="true"/>
+          <p>Örnek verilere bakıyorsun. Tutarlar gerçek fiyat değildir.</p>
+          <button className="btn btnGhost btnSm" onClick={clearDemo}><Trash2 size={16} aria-hidden="true"/> Örnekleri sil</button>
+        </div>
+      )}
 
       {pendingLocal.length>0 && (
         <div className="banner" role="status">
@@ -386,7 +468,7 @@ export default function App(){
         </div>
       )}
 
-      {!subs.length ? <EmptyStart onAdd={openNew}/> : (
+      {!subs.length ? <EmptyStart onAdd={openNew} onDemo={user ? null : loadDemo}/> : (
         <div className="overviewGrid">
           <section className="card panel" aria-labelledby="up-title">
             <header className="cardHead"><h2 id="up-title">Sıradaki ödemeler</h2>
@@ -411,7 +493,7 @@ export default function App(){
             <ul className="bars">
               {categoryTotals.map(([c,v]) => (
                 <li key={c}>
-                  <button className="barRow" onClick={()=>{ clearFilters(); setCategoryFilter(c); setView("abonelikler"); }} aria-label={`${c}: ${money(v)}, toplamın yüzde ${monthlyTotal ? Math.round(v/monthlyTotal*100) : 0}'i. Bu kategorideki abonelikleri göster`}>
+                  <button className="barRow" onClick={()=>{ clearFilters(); setCategoryFilter(c); setView("abonelikler"); }} aria-label={`${c}: ${money(v)}, toplamdaki payı yüzde ${monthlyTotal ? Math.round(v/monthlyTotal*100) : 0}. Bu kategorideki abonelikleri göster`}>
                     <span className="barTop"><span>{c}</span><span className="num">{money(v)}</span></span>
                     <span className="barTrack"><motion.span className="barFill" style={{"--bc":catColor[c]}} initial={{scaleX:0}} animate={{scaleX:v/maxCat}} transition={{duration:.5, ease:[.2,.8,.2,1]}}/></span>
                     <span className="barPct num">%{monthlyTotal ? Math.round(v/monthlyTotal*100) : 0}</span>
@@ -428,7 +510,7 @@ export default function App(){
               <div className="flowTrack" role="img" aria-label={`Ayın ${flow.today}. günü; ${flow.items.length} ödemenin ${flow.doneCount} tanesi geçti`}>
                 <span className="flowProgress" style={{width:`${(flow.today-1)/(flow.dim-1)*100}%`}}/>
                 {flow.items.map(({s,day}) => (
-                  <i key={s.id} className={day<flow.today ? "isDone" : undefined} style={{left:`${(day-1)/(flow.dim-1)*100}%`, "--c":s.color}} title={`${day} · ${s.name}`}/>
+                  <i key={`${s.id}-${day}`} className={day<flow.today ? "isDone" : undefined} style={{left:`${(day-1)/(flow.dim-1)*100}%`, "--c":s.color}} title={`${day} · ${s.name}`}/>
                 ))}
                 <b style={{left:`${(flow.today-1)/(flow.dim-1)*100}%`}}/>
               </div>
@@ -502,7 +584,7 @@ export default function App(){
       )}
 
       <div className="listMain">
-      {!subs.length ? <EmptyStart onAdd={openNew}/> : filtered.length ? (
+      {!subs.length ? <EmptyStart onAdd={openNew} onDemo={user ? null : loadDemo}/> : filtered.length ? (
         <section className="card cardFlush" aria-label="Abonelik listesi">
           <ul className="rows">
             <AnimatePresence initial={false}>
@@ -510,7 +592,7 @@ export default function App(){
                 const days = daysOf(s);
                 return (
                   <motion.li key={s.id} layout="position" initial={{opacity:0}} animate={{opacity:1}} exit={{opacity:0, transition:{duration:.12}}}>
-                    <button className="row rowLg rowTint" style={{"--c":s.color||"#64748b"}} onClick={()=>openEdit(s)} aria-label={`${s.name}, ${priceLabel(s)} ${cycleLabel(s.cycle)}${inTrial(s) ? ", deneme süresinde" : ""}, ${dayLabel(days)} sonra. Düzenle`}>
+                    <button className="row rowLg rowTint" style={{"--c":s.color||"#64748b"}} onClick={()=>openEdit(s)} aria-label={`${s.name}, ${priceLabel(s)} ${cycleLabel(s.cycle)}${inTrial(s) ? ", deneme süresinde" : ""}, ${dueText(days)}. Düzenle`}>
                       <Logo sub={s}/>
                       <span className="rowMain">
                         <strong>{s.name}</strong>
@@ -665,19 +747,29 @@ export default function App(){
       </div>
     </Sheet>
 
+    <Sheet open={Boolean(pendingImport)} onClose={()=>setPendingImport(null)} title="Yedek nasıl yüklensin?" labelledBy="import-title"
+      description={`Yedekte ${pendingImport?.length || 0}, uygulamada ${subs.filter(s=>!s.demo).length} kayıt var.`}
+      footer={<div className="btnRow">
+        {!user && <button className="btn btnGhost btnDangerText" onClick={()=>applyImport(pendingImport,"replace")}>Hepsini değiştir</button>}
+        <button className="btn btnPrimary grow" onClick={()=>applyImport(pendingImport,"merge")}><Check size={18} aria-hidden="true"/> Birleştir</button>
+      </div>}>
+      <p className="muted"><strong>Birleştir</strong> mevcut kayıtlarını korur; aynı kayıt iki yerde de varsa yedekteki geçerli olur.{!user && <> <strong>Hepsini değiştir</strong> şu anki kayıtlarını siler, yalnızca yedektekiler kalır.</>}</p>
+    </Sheet>
+
     <div className="toastRegion" aria-live="polite">
-      <AnimatePresence>{toast && <motion.div className="toast" initial={{opacity:0,y:12}} animate={{opacity:1,y:0}} exit={{opacity:0,y:8,transition:{duration:.15}}}><Check size={18} aria-hidden="true"/>{toast}</motion.div>}</AnimatePresence>
+      <AnimatePresence>{toast && <motion.div className="toast" initial={{opacity:0,y:12}} animate={{opacity:1,y:0}} exit={{opacity:0,y:8,transition:{duration:.15}}}>{toast.isError ? <AlertCircle size={18} aria-hidden="true"/> : <Check size={18} aria-hidden="true"/>}{toast.message}</motion.div>}</AnimatePresence>
     </div>
   </MotionConfig>;
 }
 
-function EmptyStart({ onAdd }){
+function EmptyStart({ onAdd, onDemo }){
   return (
     <div className="empty card emptyStart">
       <span className="emptyIcon" aria-hidden="true"><CalendarDays size={28}/></span>
       <h2>İlk aboneliğini ekle</h2>
       <p>Netflix, Spotify, iCloud… Ödeme günü yaklaşınca burada ve takvimde görünür.</p>
       <button className="btn btnPrimary" onClick={onAdd}><Plus size={18} aria-hidden="true"/> Abonelik ekle</button>
+      {onDemo && <button className="btn btnLink" onClick={onDemo}>Örnek verilerle dene</button>}
     </div>
   );
 }
@@ -685,8 +777,8 @@ function EmptyStart({ onAdd }){
 function BudgetSheet({ open, onClose, budget, thisMonth, monthlyAvg, onSave }){
   const [value,setValue] = useState("");
   const [saving,setSaving] = useState(false);
-  useEffect(() => { if(open){ setValue(budget ? String(budget) : ""); setSaving(false); } }, [open, budget]);
-  const v = Number(value);
+  useEffect(() => { if(open){ setValue(budget ? priceInput(budget) : ""); setSaving(false); } }, [open, budget]);
+  const v = parsePrice(value);
   async function submit(e){ e.preventDefault(); setSaving(true); await onSave(value === "" ? 0 : v); }
   return (
     <Sheet open={open} onClose={onClose} title="Aylık bütçe" labelledBy="budget-title" initialFocus="input"
@@ -698,7 +790,7 @@ function BudgetSheet({ open, onClose, budget, thisMonth, monthlyAvg, onSave }){
       <form id="budget-form" className="formStack" onSubmit={submit} noValidate>
         <label className="field">
           <span className="fieldLabel">Aylık limit (₺)</span>
-          <input className="input num" type="number" min="0" step="1" inputMode="numeric" placeholder="Örn: 1500" value={value} onChange={e=>setValue(e.target.value)}/>
+          <input className="input num" type="text" autoComplete="off" inputMode="decimal" placeholder="Örn: 1500" value={value} onChange={e=>setValue(e.target.value)}/>
         </label>
         <dl className="flowStats">
           <div><dt>Bu ay ödenecek</dt><dd className="num">{money(thisMonth)}</dd></div>

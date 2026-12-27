@@ -39,7 +39,7 @@ export function Spectrum({ items, total, onPick, title = "Paranın gittiği yer"
             initial={{ scaleY:0, opacity:0 }} animate={{ scaleY:1, opacity:1 }}
             transition={{ delay:.15 + i*.05, duration:.45, ease:[.2,.8,.2,1] }}
             onMouseEnter={()=>setHover(i)} onFocus={()=>setHover(i)} onBlur={()=>setHover(null)} onClick={()=>onPick(x.s)}
-            aria-label={`${x.s.name}: ayda ${money(x.v)}, toplamın yüzde ${Math.round(x.v/total*100)}'i. Düzenle`}/>
+            aria-label={`${x.s.name}: ayda ${money(x.v)}, toplamdaki payı yüzde ${Math.round(x.v/total*100)}. Düzenle`}/>
         ))}
       </div>
       <ul className="specLegend">
