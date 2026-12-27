@@ -75,7 +75,7 @@ function daysUntilPayment(subscription, today) {
 
   const todayDate = Date.UTC(today.year, today.month - 1, today.day);
   const trialEnd = parseIsoDay(subscription.trialEnd);
-  const start = trialEnd && trialEnd > todayDate ? trialEnd : todayDate;
+  const start = Math.max(todayDate, trialEnd || 0, parseIsoDay(subscription.startDate) || 0);
   const startDate = new Date(start);
 
   for (let i = 0; i <= 13; i++) {
@@ -251,7 +251,7 @@ module.exports = async function handler(req, res) {
                 requireInteraction: "true",
               },
               fcmOptions: {
-                link: "https://abonelik-takibi.vercel.app",
+                link: "https://www.voidbysaid.studio/abonelik-takibi/",
               },
             },
           })

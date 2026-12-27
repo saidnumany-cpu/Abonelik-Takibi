@@ -145,7 +145,7 @@ main:focus{outline:none}
 .listSide .chips{flex-wrap:wrap;overflow:visible;margin:0;padding:0}
 .listSide .search{background:var(--surface-2)}
 .sideSummary{display:grid;gap:8px;margin:0;padding-top:16px;border-top:1px solid var(--border)}
-.listMain{display:grid;gap:16px;min-width:0}
+.listMain{display:grid;grid-template-columns:minmax(0,1fr);gap:16px;min-width:0}
 
 /* ---------- Sekmeler ---------- */
 .tabsTop{display:flex;gap:4px;padding:4px;border-radius:999px;background:var(--surface-2);border:1px solid var(--border)}
@@ -606,7 +606,7 @@ input[type=date].input{padding-right:10px}
   .wideOnly{display:none!important}
   .ozetPage{min-height:0}
   .overviewGrid{grid-template-columns:1fr;align-items:start}
-  .listLayout{grid-template-columns:1fr}
+  .listLayout{grid-template-columns:minmax(0,1fr)}
   .listSide{position:static;padding:0;background:none;border:0;box-shadow:none}
   .listSide .toolbar{grid-template-columns:minmax(0,1fr) auto}
   .listSide .chips{flex-wrap:nowrap;overflow-x:auto;margin:0 -4px;padding:2px 4px}
@@ -644,9 +644,10 @@ input[type=date].input{padding-right:10px}
   .chips,.listSide .chips{margin:0 -16px;padding:2px 16px}
   .row{gap:12px;padding:10px}
   .rowLg{padding:12px 10px;flex-wrap:wrap}
-  .rowLg .rowMain{flex-basis:calc(100% - 56px - 100px)}
+  .rowLg .rowMain{flex:1 1 0;min-width:0}
   .rowLg .rowDate{order:5;flex-basis:100%;padding-left:56px;margin-top:-6px}
   .rowLg .rowDate .muted{display:inline;font-size:13px}
+  .archive>summary .pill{white-space:normal;text-align:center}
   .rowChevron{display:none}
   .banner{flex-wrap:wrap}
   .banner p{flex-basis:calc(100% - 40px)}

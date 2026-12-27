@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Check, Plus, Trash2, Loader2, AlertCircle, Users, Gift, History, TrendingUp, TrendingDown } from "lucide-react";
 import { Sheet, Segmented, Logo, detectPlatform, findBrand, BRANDS } from "./ui.jsx";
-import { CYCLES, STATUS, WEEKDAYS_LONG, isoDate, parseDate, today, statusOf } from "./billing.js";
+import { CYCLES, STATUS, WEEKDAYS_LONG, isoDate, parseDate, today, statusOf, parsePrice, priceInput } from "./billing.js";
 import { TEMPLATES } from "./templates.js";
 
 const monthNames = ["Ocak","Şubat","Mart","Nisan","Mayıs","Haziran","Temmuz","Ağustos","Eylül","Ekim","Kasım","Aralık"];
@@ -17,18 +17,19 @@ export const emptyForm = () => ({
   name:"", price:"", currency:"TRY", cycle:"monthly", paymentDay:"",
   paymentMonth:new Date().getMonth() + 1, paymentWeekday:isoWeekdayToday(),
   category:"Dijital", card:"", color:"#2563eb", iconType:"auto", customIcon:"",
-  hasTrial:false, trialEnd:"", shares:"1", status:"active"
+  hasTrial:false, trialEnd:"", startDate:isoDate(today()), shares:"1", status:"active"
 });
 
 function validate(f){
   const e = {};
   if(!f.name.trim()) e.name = "Platform adını yaz.";
-  if(f.price === "" || Number(f.price) <= 0) e.price = "0'dan büyük bir tutar gir.";
+  if(!(parsePrice(f.price) > 0)) e.price = "0'dan büyük bir tutar gir. Örn: 149,99";
   if(f.cycle !== "weekly"){
     const d = Number(f.paymentDay);
     if(!f.paymentDay || !Number.isInteger(d) || d < 1 || d > 31) e.paymentDay = "1 ile 31 arasında bir gün gir.";
   }
   if(f.hasTrial && !parseDate(f.trialEnd)) e.trialEnd = "Denemenin bittiği günü seç.";
+  if(f.startDate && f.startDate > isoDate(today())) e.startDate = "Başlangıç bugünden sonra olamaz.";
   const sh = Number(f.shares);
   if(!Number.isInteger(sh) || sh < 1 || sh > 50) e.shares = "1 ile 50 arasında bir kişi sayısı gir.";
   if(f.iconType === "image" && f.customIcon && !/^https?:\/\//i.test(f.customIcon.trim())) e.customIcon = "Adres http:// ya da https:// ile başlamalı.";
@@ -50,7 +51,7 @@ export default function SubscriptionSheet({ open, editing, onClose, onSave, onDe
     setErrors({}); setSaving(false); setConfirmDelete(false);
     setForm(editing
       ? { ...emptyForm(), ...editing,
-          price:String(editing.price), paymentDay:String(editing.paymentDay || ""),
+          price:priceInput(editing.price), startDate:editing.startDate || "", paymentDay:String(editing.paymentDay || ""),
           paymentMonth:Number(editing.paymentMonth) || new Date().getMonth()+1,
           paymentWeekday:Number(editing.paymentWeekday) || isoWeekdayToday(),
           card: editing.card === "Belirtilmedi" ? "" : (editing.card || ""),
@@ -110,9 +111,10 @@ export default function SubscriptionSheet({ open, editing, onClose, onSave, onDe
   const preview = { ...form, name: form.name || "?" };
 
   const shares = Math.max(1, Number(form.shares) || 1);
-  const myShare = Number(form.price) > 0 && shares > 1 ? Number(form.price) / shares : null;
-  const priceChanged = editing && form.price !== "" && (Number(form.price) !== Number(editing.price) || form.currency !== (editing.currency || "TRY"));
-  const changePct = priceChanged && form.currency === (editing.currency || "TRY") && Number(editing.price) ? (Number(form.price) - Number(editing.price)) / Number(editing.price) * 100 : null;
+  const price = parsePrice(form.price);
+  const myShare = price > 0 && shares > 1 ? price / shares : null;
+  const priceChanged = editing && price > 0 && (price !== Number(editing.price) || form.currency !== (editing.currency || "TRY"));
+  const changePct = priceChanged && form.currency === (editing.currency || "TRY") && Number(editing.price) ? (price - Number(editing.price)) / Number(editing.price) * 100 : null;
   const history = Array.isArray(editing?.priceHistory) ? editing.priceHistory : [];
   const needsMonth = form.cycle === "yearly" || form.cycle === "quarterly" || form.cycle === "semiannual";
   const showTemplates = !editing && !form.name.trim();
@@ -183,7 +185,7 @@ export default function SubscriptionSheet({ open, editing, onClose, onSave, onDe
         <div className="grid2">
           <label className="field">
             <span className="fieldLabel">Tutar</span>
-            <input name="price" className="input num" type="number" step="0.01" min="0" inputMode="decimal" placeholder="0,00" value={form.price} onChange={e=>set({price:e.target.value})} {...err("price")}/>
+            <input name="price" className="input num" type="text" autoComplete="off" inputMode="decimal" placeholder="0,00" value={form.price} onChange={e=>set({price:e.target.value})} {...err("price")}/>
             <Msg k="price"/>
           </label>
           <Segmented label="Para birimi" name="currency" value={form.currency} onChange={v=>set({currency:v})}
@@ -238,6 +240,12 @@ export default function SubscriptionSheet({ open, editing, onClose, onSave, onDe
             <datalist id="card-list">{cards.map(c=><option key={c} value={c}/>)}</datalist>
           </label>
         </div>
+
+        <label className="field">
+          <span className="fieldLabel">Başlangıç tarihi <em>isteğe bağlı</em></span>
+          <input name="startDate" className="input" type="date" max={isoDate(today())} value={form.startDate} onChange={e=>set({startDate:e.target.value})} {...err("startDate")}/>
+          {errors.startDate ? <Msg k="startDate"/> : <p className="fieldHint">Bundan önceki ödemeler toplamlara girmez. Eskiden beri kullanıyorsan o tarihi seç.</p>}
+        </label>
 
         <div className="optionCard">
           <label className="toggleRow">

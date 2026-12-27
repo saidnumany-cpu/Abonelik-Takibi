@@ -126,8 +126,8 @@ export async function startForegroundNotifications() {
 
       new Notification(title, {
         body,
-        icon: "/icon-192.png",
-        badge: "/badge-96.png",
+        icon: `${import.meta.env.BASE_URL}icon-192.png`,
+        badge: `${import.meta.env.BASE_URL}badge-96.png`,
       });
     });
   } catch (error) {

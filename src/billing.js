@@ -55,6 +55,8 @@ function rawDaysInMonth(s, y, m0){
 function chargeable(s, date){
   const trial = parseDate(s.trialEnd);
   if(trial && date < trial) return false;
+  const begin = parseDate(s.startDate);
+  if(begin && date < begin) return false;
   const status = statusOf(s);
   if(status !== "active"){
     const stop = parseDate(status === "cancelled" ? s.cancelledAt : s.pausedAt);
@@ -72,7 +74,8 @@ export function paymentDaysInMonth(s, y, m0){
 export function nextPaymentDate(s, from = today()){
   if(!isActive(s)) return null;
   const trial = parseDate(s.trialEnd);
-  const start = trial && trial > from ? trial : from;
+  const begin = parseDate(s.startDate);
+  const start = new Date(Math.max(from, trial || 0, begin || 0));
   for(let i=0; i<=13; i++){
     const y = start.getFullYear(), m0 = start.getMonth() + i;
     const first = new Date(y, m0, 1);
@@ -89,10 +92,36 @@ export function inTrial(s, at = today()){ const t = parseDate(s.trialEnd); retur
 export function trialDaysLeft(s){ const t = parseDate(s.trialEnd); return t ? daysBetween(today(), t) : null; }
 
 /* ---------- Tutarlar ---------- */
+// "149,99", "149.99" ve "1.499,90" yazımlarını sayıya çevirir; geçersizse NaN
+export function parsePrice(value){
+  let t = String(value ?? "").replace(/[\s₺]/g, "");
+  if(!t) return NaN;
+  const comma = t.lastIndexOf(","), dot = t.lastIndexOf(".");
+  if(comma > dot) t = t.replace(/\./g, "").replace(",", ".");
+  else if(comma >= 0) t = t.replace(/,/g, "");
+  else if(/^[1-9]\d{0,2}(\.\d{3})+$/.test(t)) t = t.replace(/\./g, "");
+  return /^\d+(\.\d*)?$|^\.\d+$/.test(t) ? Number(t) : NaN;
+}
+// Sayıyı form alanında Türkçe yazımla göster
+export const priceInput = (n) => String(n ?? "").replace(".", ",");
+
 export const shareCount = (s) => Math.max(1, Math.round(Number(s.shares || 1)));
 
 /* Tek ödemede senin payın (TL) */
 export function chargeTry(s, toTry){ return toTry(s.price, s.currency) / shareCount(s); }
+
+/* Belirli bir gündeki fiyat: fiyat geçmişi varsa o gün geçerli olan kayıt */
+export function priceOn(s, date){
+  const now = { price: Number(s.price), currency: s.currency || "TRY" };
+  const h = Array.isArray(s.priceHistory) ? s.priceHistory : [];
+  if(h.length < 2) return now;
+  const iso = isoDate(date);
+  if(!h[h.length-1].date || iso >= h[h.length-1].date) return now;
+  const past = [...h].reverse().find(x => !x.date || x.date <= iso) || h[0];
+  return { price: Number(past.price), currency: past.currency || "TRY" };
+}
+/* Belirli bir gündeki ödemede senin payın (TL) */
+export function chargeOn(s, date, toTry){ const p = priceOn(s, date); return toTry(p.price, p.currency) / shareCount(s); }
 
 /* Ortalama aylık maliyet (TL, senin payın) — deneme süresindekiler ve pasifler 0 */
 export function monthlyCost(s, toTry){
@@ -102,16 +131,13 @@ export function monthlyCost(s, toTry){
 /* Deneme bitince ödenecek aylık maliyet */
 export function monthlyCostAfterTrial(s, toTry){ return chargeTry(s, toTry) * CYCLES[cycleOf(s)].perMonth; }
 
-/* Belirli bir yıldaki tahmini toplam harcama (başlangıç tarihinden önceki ödemeler sayılmaz) */
+/* Belirli bir yıldaki tahmini toplam harcama; her ödeme o günkü fiyatla hesaplanır */
 export function yearSpend(s, year, toTry){
-  const start = parseDate(s.startDate);
-  const amount = chargeTry(s, toTry);
   const perMonth = Array(12).fill(0);
   let count = 0;
   for(let m0=0; m0<12; m0++){
     for(const d of paymentDaysInMonth(s, year, m0)){
-      if(start && new Date(year, m0, d) < start) continue;
-      perMonth[m0] += amount; count++;
+      perMonth[m0] += chargeOn(s, new Date(year, m0, d), toTry); count++;
     }
   }
   return { total: perMonth.reduce((a,b)=>a+b,0), perMonth, count };
